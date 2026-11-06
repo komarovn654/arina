@@ -1,1 +1,7 @@
-Record=TopLevelDocument|FileName=Power.SchDoc|SheetNumber=1
+Record=TopLevelDocument|FileName=Amplifier.SchDoc|SheetNumber=3
+Record=NoMainPathDocument|SourceDocument=Amplifier.SchDoc|FileName=AudioMCU.SchDoc|SheetNumber=6
+Record=NoMainPathDocument|SourceDocument=Amplifier.SchDoc|FileName=Bluetooth.SchDoc|SheetNumber=4
+Record=NoMainPathDocument|SourceDocument=Amplifier.SchDoc|FileName=Interfaces.SchDoc|SheetNumber=7
+Record=NoMainPathDocument|SourceDocument=Amplifier.SchDoc|FileName=MCU.SchDoc|SheetNumber=2
+Record=NoMainPathDocument|SourceDocument=Amplifier.SchDoc|FileName=Power.SchDoc|SheetNumber=1
+Record=NoMainPathDocument|SourceDocument=Amplifier.SchDoc|FileName=Tape.SchDoc|SheetNumber=5
