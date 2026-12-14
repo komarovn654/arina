@@ -2,9 +2,9 @@
 Version=1.0
 
 [PublishSettings]
-OutputFilePath2=C:\Altium\ARINA-Main_board_rev.1.0\project\.PDF
+OutputFilePath2=C:\Altium\arina\project\.PDF
 ReleaseManaged2=0
-OutputBasePath2=C:\Altium\ARINA-Main_board_rev.1.0\project\
+OutputBasePath2=C:\Altium\arina\project\
 OutputPathMedia2=
 OutputPathMediaValue2=
 OutputPathOutputer2=[Output Type]
@@ -81,7 +81,7 @@ WmvVideoCodecName4=Windows Media Video V7
 WmvQuality4=80
 
 [GeneratedFilesSettings]
-RelativeOutputPath2=C:\Altium\ARINA-Main_board_rev.1.0\project\.PDF
+RelativeOutputPath2=C:\Altium\arina\project\.PDF
 OpenOutputs2=1
 RelativeOutputPath3=
 OpenOutputs3=1
