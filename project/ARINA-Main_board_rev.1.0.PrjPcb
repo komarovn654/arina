@@ -378,7 +378,7 @@ UniqueId=baf5e92e-f06e-4b40-be6b-f9a5c4837f53
 Description=ARINA Rev 1.0
 AllowFabrication=0
 ParameterCount=0
-VariationCount=30
+VariationCount=28
 Variation1=Designator=C132|UniqueId=\PRFYNNZG\DCHITJME|Kind=1|AlternatePart=
 Variation2=Designator=C54|UniqueId=\NMEYCMRH\EIEQDXZX|Kind=1|AlternatePart=
 Variation3=Designator=C73|UniqueId=\KCXEJPWT\OJNXUHAR|Kind=1|AlternatePart=
@@ -403,12 +403,10 @@ Variation21=Designator=R130|UniqueId=\TEIWXQAF\THZCRDDG|Kind=1|AlternatePart=
 Variation22=Designator=R131|UniqueId=\TEIWXQAF\THIMWBNI|Kind=1|AlternatePart=
 Variation23=Designator=R132|UniqueId=\TEIWXQAF\AECTALBD|Kind=1|AlternatePart=
 Variation24=Designator=R182|UniqueId=\NMEYCMRH\CSCIIOOH|Kind=1|AlternatePart=
-Variation25=Designator=R191|UniqueId=\AIQJQUIZ\FQVMZKPJ|Kind=1|AlternatePart=
-Variation26=Designator=R192|UniqueId=\AIQJQUIZ\ISJZZROH|Kind=1|AlternatePart=
-Variation27=Designator=VD13|UniqueId=\PRFYNNZG\KQFCQHEE|Kind=1|AlternatePart=
-Variation28=Designator=VD15|UniqueId=\PRFYNNZG\GIAMNZZM|Kind=1|AlternatePart=
-Variation29=Designator=VT5|UniqueId=\QHVGSBWC\YRHUEUHS|Kind=1|AlternatePart=
-Variation30=Designator=R213|UniqueId=\PRFYNNZG\NJHLKICD|Kind=1|AlternatePart=
+Variation25=Designator=VD13|UniqueId=\PRFYNNZG\KQFCQHEE|Kind=1|AlternatePart=
+Variation26=Designator=VD15|UniqueId=\PRFYNNZG\GIAMNZZM|Kind=1|AlternatePart=
+Variation27=Designator=VT5|UniqueId=\QHVGSBWC\YRHUEUHS|Kind=1|AlternatePart=
+Variation28=Designator=R213|UniqueId=\PRFYNNZG\NJHLKICD|Kind=1|AlternatePart=
 ParamVariationCount=0
 
 [GeneratedDocument1]
@@ -522,100 +520,90 @@ OutputName6=MultiWire
 OutputDocumentPath6=
 OutputVariantName6=
 OutputDefault6=0
-OutputType7=XSpiceNetlist
-OutputName7=Mixed Sim Netlist
+OutputType7=MentorBoardStationNetlist
+OutputName7=Mentor BoardStation Netlist
 OutputDocumentPath7=
 OutputVariantName7=
 OutputDefault7=0
-OutputType8=MentorBoardStationNetlist
-OutputName8=Mentor BoardStation Netlist
+OutputType8=Pcad
+OutputName8=Pcad for PCB
 OutputDocumentPath8=
 OutputVariantName8=
 OutputDefault8=0
-OutputType9=Pcad
-OutputName9=Pcad for PCB
+OutputType9=OrCadPCB2Netlist
+OutputName9=Orcad/PCB2 Netlist
 OutputDocumentPath9=
 OutputVariantName9=
 OutputDefault9=0
-OutputType10=OrCadPCB2Netlist
-OutputName10=Orcad/PCB2 Netlist
+OutputType10=EESofNetlist
+OutputName10=EESof Netlist
 OutputDocumentPath10=
 OutputVariantName10=
 OutputDefault10=0
-OutputType11=EESofNetlist
-OutputName11=EESof Netlist
+OutputType11=PCADnltNetlist
+OutputName11=PCADnlt Netlist
 OutputDocumentPath11=
 OutputVariantName11=
 OutputDefault11=0
-OutputType12=PCADnltNetlist
-OutputName12=PCADnlt Netlist
+OutputType12=Protel2Netlist
+OutputName12=Protel2 Netlist
 OutputDocumentPath12=
 OutputVariantName12=
 OutputDefault12=0
-OutputType13=Protel2Netlist
-OutputName13=Protel2 Netlist
+OutputType13=ProtelNetlist
+OutputName13=Protel
 OutputDocumentPath13=
 OutputVariantName13=
 OutputDefault13=0
-OutputType14=ProtelNetlist
-OutputName14=Protel
+Configuration13_Name1=ForceUpdateSettings
+Configuration13_Item1=False
+Configuration13_Name2=OutputConfigurationParameter1
+Configuration13_Item2=NetlistVersion=0|Record=ProtelNetlistView|DocumentPath=[Project]
+OutputType14=RacalNetlist
+OutputName14=Racal Netlist
 OutputDocumentPath14=
 OutputVariantName14=
 OutputDefault14=0
 Configuration14_Name1=ForceUpdateSettings
 Configuration14_Item1=False
 Configuration14_Name2=OutputConfigurationParameter1
-Configuration14_Item2=NetlistVersion=0|Record=ProtelNetlistView|DocumentPath=[Project]
-OutputType15=RacalNetlist
-OutputName15=Racal Netlist
+Configuration14_Item2=ord=ProtelNetlistView|DocumentPath=[Project]
+OutputType15=RINFNetlist
+OutputName15=RINF Netlist
 OutputDocumentPath15=
 OutputVariantName15=
 OutputDefault15=0
-Configuration15_Name1=ForceUpdateSettings
-Configuration15_Item1=False
-Configuration15_Name2=OutputConfigurationParameter1
-Configuration15_Item2=ord=ProtelNetlistView|DocumentPath=[Project]
-OutputType16=RINFNetlist
-OutputName16=RINF Netlist
+OutputType16=TangoNetlist
+OutputName16=Tango Netlist
 OutputDocumentPath16=
 OutputVariantName16=
 OutputDefault16=0
-OutputType17=TangoNetlist
-OutputName17=Tango Netlist
+OutputType17=PCADNetlist
+OutputName17=PCAD Netlist
 OutputDocumentPath17=
 OutputVariantName17=
 OutputDefault17=0
-OutputType18=PCADNetlist
-OutputName18=PCAD Netlist
+OutputType18=SciCardsNetlist
+OutputName18=SciCards Netlist
 OutputDocumentPath18=
 OutputVariantName18=
 OutputDefault18=0
-OutputType19=SciCardsNetlist
-OutputName19=SciCards Netlist
+OutputType19=WireListNetlist
+OutputName19=WireList Netlist
 OutputDocumentPath19=
 OutputVariantName19=
 OutputDefault19=0
-OutputType20=WireListNetlist
-OutputName20=WireList Netlist
+OutputType20=TelesisNetlist
+OutputName20=Telesis Netlist
 OutputDocumentPath20=
 OutputVariantName20=
 OutputDefault20=0
-OutputType21=TelesisNetlist
-OutputName21=Telesis Netlist
-OutputDocumentPath21=
-OutputVariantName21=
-OutputDefault21=0
 
 [OutputGroup2]
 Name=Simulator Outputs
 Description=
 TargetPrinter=\\srv-dc1-prn01\PRN-HO-KY-P3145-01
 PrinterOptions=Record=PrinterOptions|Copies=1|Duplex=1|TrueTypeOptions=3|Collate=1|PrintJobKind=1|PrintWhat=1
-OutputType1=AdvSimNetlist
-OutputName1=Mixed Sim
-OutputDocumentPath1=
-OutputVariantName1=
-OutputDefault1=0
 
 [OutputGroup3]
 Name=Documentation Outputs
@@ -876,6 +864,11 @@ OutputDocumentPath9=
 OutputVariantName9=[No Variations]
 OutputDefault9=0
 PageOptions9=Record=PageOptions|CenterHorizontal=True|CenterVertical=True|PrintScale=1.00|XCorrection=1.00|YCorrection=1.00|PrintKind=1|BorderSize=5000000|LeftOffset=0|BottomOffset=0|Orientation=2|PaperLength=1000|PaperWidth=1000|Scale=100|PaperSource=7|PrintQuality=-3|MediaType=1|DitherType=10|PrintScaleMode=1|PaperKind=A4|PaperIndex=9
+OutputType10=BOM_ReportManufacturing
+OutputName10=Manufacturing Data
+OutputDocumentPath10=
+OutputVariantName10=[No Variations]
+OutputDefault10=0
 
 [OutputGroup7]
 Name=Other Outputs
@@ -998,6 +991,36 @@ OutputName12=Web Review Data
 OutputDocumentPath12=
 OutputVariantName12=
 OutputDefault12=0
+OutputType13=Ansoft Neutral
+OutputName13=Ansoft Neutral (AutoPCB)
+OutputDocumentPath13=
+OutputVariantName13=
+OutputDefault13=0
+OutputType14=HyperLynx
+OutputName14=HyperLynx (AutoPCB)
+OutputDocumentPath14=
+OutputVariantName14=
+OutputDefault14=0
+OutputType15=MathWorks
+OutputName15=MathWorks (AutoPCB)
+OutputDocumentPath15=
+OutputVariantName15=
+OutputDefault15=0
+OutputType16=Orcad v7 Capture Design
+OutputName16=Orcad v7 Capture Design (AutoSCH)
+OutputDocumentPath16=
+OutputVariantName16=
+OutputDefault16=0
+OutputType17=P-CAD ASCII
+OutputName17=P-CAD ASCII (AutoPCB)
+OutputDocumentPath17=
+OutputVariantName17=
+OutputDefault17=0
+OutputType18=P-CAD V16 Schematic Design
+OutputName18=P-CAD V16 Schematic Design (AutoSCH)
+OutputDocumentPath18=
+OutputVariantName18=
+OutputDefault18=0
 
 [OutputGroup10]
 Name=PostProcess Outputs
@@ -1169,6 +1192,19 @@ Type155=1
 Type156=1
 Type157=1
 Type158=1
+Type159=1
+Type160=1
+Type161=1
+Type162=1
+Type163=1
+Type164=1
+Type165=1
+Type166=1
+Type167=1
+Type168=1
+Type169=1
+Type170=1
+Type171=1
 
 [Difference Levels]
 Type1=1
@@ -1257,6 +1293,15 @@ Type83=1
 Type84=1
 Type85=1
 Type86=1
+Type87=1
+Type88=1
+Type89=1
+Type90=1
+Type91=1
+Type92=1
+Type93=1
+Type94=1
+Type95=1
 
 [Electrical Rules Check]
 Type1=1
@@ -1420,6 +1465,10 @@ Type158=0
 Type159=0
 Type160=0
 Type161=0
+Type162=1
+Type163=1
+Type164=1
+Type165=2
 
 [ERC Connection Matrix]
 L1=NNNNNNNNNNNWNNNWE
