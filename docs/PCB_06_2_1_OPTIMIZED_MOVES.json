@@ -1,0 +1,43 @@
+{
+  "board_path": "C:\\Altium\\ARINA-Main_board_rev.1.0\\project\\MainBoard.PcbDoc",
+  "units": "mil",
+  "dry_run": true,
+  "moves": [
+    {
+      "designator": "C75",
+      "x": 4580,
+      "y": 2920,
+      "rotation": 0
+    },
+    {
+      "designator": "C76",
+      "x": 4020,
+      "y": 2935,
+      "rotation": 90
+    },
+    {
+      "designator": "C77",
+      "x": 4355,
+      "y": 2935,
+      "rotation": 180
+    },
+    {
+      "designator": "C78",
+      "x": 4175,
+      "y": 2930,
+      "rotation": 180
+    },
+    {
+      "designator": "C79",
+      "x": 3590,
+      "y": 3630,
+      "rotation": 180
+    },
+    {
+      "designator": "C80",
+      "x": 4440,
+      "y": 3600,
+      "rotation": 90
+    }
+  ]
+}
