@@ -1,0 +1,3106 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+new file mode 100644
+index 0000000..7b0da00
+--- /dev/null
++++ b/CHANGELOG.md
+@@ -0,0 +1,9 @@
++# Changelog
++
++## 0.8.6+arina.1
++
++- Add the Altium Locked flag to component reads.
++- Integrate scoped PCB component placement, dry-run, readback and rollback.
++- Use one installation for Read-only and Controlled Placement. Require an
++  operator permit for the board and physical designators.
++- Preserve the detailed design-rule reads used in ARINA.
+diff --git a/README.md b/README.md
+index 72e278f..25e8ad7 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # eda-agent
+ 
+-MCP server that lets an AI (or any MCP-compatible client) **interact with a live Altium Designer session**, with KiCad and EasyEDA Pro available as additional backends. It exposes around 650 tools on Altium, covering schematic, PCB, library, project, and design-agent operations, over a persistent DelphiScript bridge. The AI reads the design you currently have open, asks questions about it, and can modify it in place while you watch. The [backend](#eda-backends) is selected at startup, so each user sees only their own tool set.
++MCP server for a live Altium Designer session, with KiCad and EasyEDA Pro as additional backends. The managed Altium build exposes 16 approved reads and scoped PCB placement through a DelphiScript bridge. See [Managed Altium modes](#managed-altium-modes) for the available operations.
+ 
+ > **⚠️ Experimental.** Not all tools are extensively tested. Some can crash the Altium DelphiScript engine. See [Known limitations](#known-limitations) before using on any design you haven't backed up.
+ 
+@@ -44,9 +44,9 @@ Two dashboards ship with eda-agent:
+ 
+ This is **not** a batch tool that opens a project, runs a script, and exits. It's a live connection for as long as you want it (conversational design review, guided refactoring, ad-hoc BOM queries, "what nets does this resistor connect to?"), all on the project you currently have open.
+ 
+-## Features
++## Upstream features
+ 
+-- **~650 tools on the default Altium backend** (650+ with both registered) across application, project, library, schematic/general, PCB, and design-agent categories
++The following upstream catalogue describes the underlying tool implementations. Availability in this build is defined in [Managed Altium modes](#managed-altium-modes).
+ - **Generic primitives** (`obj_query`, `obj_modify`, `obj_create`, `obj_delete`, `obj_run_process`) that work on almost any schematic or PCB object type via late-binding, avoiding per-type handler proliferation (`obj_create` makes schematic objects only). On a board, a filter on an exact `Net=`, `Component=`, `Layer=` or `BoundsLeft`/`BoundsBottom` goes straight to its objects; any other condition is checked on every object of the type
+ - **Every tool takes a list**: give nearly any tool `items`, a list of its own arguments, and up to 200 items are one call, one request to Altium and one undo step (`pcb_place_arc(items=[...])` places twenty arcs that one Undo takes back; in a PcbLib each pad is its own undo step). The reply gives each item's result in order. Some tools take their list directly: `pcb_place_tracks`, `pcb_place_vias`, `pcb_place_arcs`, `pcb_place_pads`, `pcb_move_components`, `sch_place_wires`, `sch_place_components`, `sch_set_components_parameters`, `lib_add_pins`, `proj_get_connectivity_many`, `sim_attach_primitives`. `obj_modify` with `items` sends one request, but each item is its own search and edit. Typical wall-time savings: 10 to 100x on multi-item edits
+ - **Design review snapshot**: `design_review_snapshot` bundles 8 to 12 review reads (project info, components, nets, rules, diff, messages, stats, unrouted, BOM) into a single call. One LLM turn instead of a dozen
+@@ -87,6 +87,15 @@ This is **not** a batch tool that opens a project, runs a script, and exits. It'
+ 
+ The server picks a backend at startup (`EDA_AGENT_BACKEND`, default `altium`), so one install drives any of them. See [EDA backends](#eda-backends).
+ 
++## Managed Altium modes
++
++This build starts with the approved Altium read surface. The same installation
++supports Controlled Placement through a local operator permit. The bridge
++validates the active PCB and requested component scope before editing. See
++the Managed Altium modes section of `docs/CONFIG.md` for installation and
++switching, and the Controlled Placement section of `docs/TOOL_REFERENCE.md` for tool parameters.
++The managed Altium server uses its fixed allowlist regardless of the catalogue settings.
++
+ ## Installation
+ 
+ From PyPI, into an environment of its own so its dependencies never clash with your other Python tools:
+@@ -217,6 +226,8 @@ cannot do, is in [`docs/BACKENDS.md`](https://github.com/salitronic/eda-agent/bl
+ 
+ ## Finding the right tool
+ 
++These discovery tools describe the upstream catalogue. The managed Altium surface uses its fixed allowlist.
++
+ Tools are grouped by the **document** they act on, and mixing them up is the
+ most common mistake: `lib_` acts on a `.PcbLib` or `.SchLib`, `pcb_` on an open
+ `.PcbDoc`, `sch_` on an open `.SchDoc`, and `obj_` on either, by the object
+@@ -243,6 +254,8 @@ startup, so a client that reads them starts out knowing it.
+ 
+ ## Tool count (clients that cap it)
+ 
++The managed Altium interface uses a fixed list. The minimal-toolset instructions below apply to the upstream catalogue.
++
+ Some MCP clients limit how many tools a server may expose, or serialize every
+ schema into the model context at startup and slow noticeably. This server
+ registers several hundred. Set `EDA_AGENT_TOOLSET=minimal` (or pass
+@@ -328,7 +341,9 @@ imposed.
+ installed, or in LTspice when you ask for it or it is the only one
+ installed. `design_simulators` lists what is installed.
+ 
+-## Example use cases
++## Upstream example use cases
++
++The examples below include tools that require a separate profile outside this managed Altium build.
+ 
+ ### Full-project design review
+ 
+diff --git a/SECURITY.md b/SECURITY.md
+index 507c6dc..a5eb442 100644
+--- a/SECURITY.md
++++ b/SECURITY.md
+@@ -121,6 +121,12 @@ Both are off by default; setting either changes nothing else.
+ | `EDA_AGENT_READONLY=1` | Refuses every bridge command that is not a read. Unknown commands count as writes, so anything added later is refused too rather than quietly permitted. |
+ | `EDA_AGENT_UI_AUTOMATION=0` | Refuses synthesised keyboard and mouse input. That input is not addressed to a window, so it reaches whatever is focused when it fires. See `docs/ui-automation.md`. |
+ 
++The managed Altium profile evaluates approved read routes and the placement
++command separately. Without the local placement permit, a real move is
++refused. Both the Python and DelphiScript guards verify the requested scope
++before a write. The runtime validates the active board and locked components.
++The permit must be controlled by the local operator.
++
+ Read-only mode is enforced in the bridge, which every call to Altium passes
+ through. Its classification mirrors `CommandIsReadOnly` in
+ `scripts/altium/StatusForm.pas`, and a test fails if the two lists drift.
+diff --git a/docs/CONFIG.md b/docs/CONFIG.md
+index 39f9b7f..18ec980 100644
+--- a/docs/CONFIG.md
++++ b/docs/CONFIG.md
+@@ -15,6 +15,47 @@ An agent reads this page when a setting stops something the user asked for.
+ Its job is to tell the user which setting it is and what it does. It never
+ changes a setting itself, and never works around one.
+ 
++## Managed Altium modes
++
++Install the integrated wheel `0.8.6+arina.1` into the EDA Agent environment. Use the existing
++`eda-agent install-scripts` command to deploy its matching DelphiScript project.
++Before replacing a running bridge, the owner verifies the state of open
++documents and detaches the old script. With the new bridge active, `app_ping`
++must confirm its script path, IPC workspace and unit stamps.
++
++Use the same installed server and script project in both modes. Keep a single
++server bound to the workspace that the Altium bridge uses. No per-board
++installation or rebuild is needed.
++
++- **Read-only** is the default effective mode. Omit the placement permit. The
++  client may additionally set `EDA_AGENT_READONLY=1` for an explicit veto.
++  The managed Altium surface contains the approved reading tools and the
++  non-writing validation form of `pcb_move_components`.
++- **Controlled Placement** requires an operator-owned
++  `placement-permit.json` in the IPC workspace used by Altium and the server.
++  It identifies the absolute board path and a pipe-separated list of allowed
++  physical designators. Use UTF-8. Replace the permit between requests and
++  remove it when the operation is complete.
++
++```json
++{
++  "board_path": "C:\\Lab\\TestBoard.PcbDoc",
++  "designators": "C75|C76"
++}
++```
++
++The permit gives no write permission for other commands. Both Python and
++DelphiScript check the scope. The panel's **Edits: Read-only** veto remains
++effective. A client with `EDA_AGENT_READONLY=1` still refuses real moves even
++if the permit exists. To use Controlled Placement, the owner configures the
++client without that veto and sets the panel to permit edits. Restart only the
++MCP client if its environment changed. Keep `EDA_AGENT_UI_AUTOMATION=0`;
++the operation uses the PCB API. Saving the design remains an operator decision.
++
++Before real placement, focus the named PCB, read current positions and Locked,
++and run the same batch with `dry_run=true`. After the write independently
++read the positions. Stop if readings differ or rollback is uncertain.
++
+ ## Permissions
+ 
+ | Setting | Choices | What it does |
+diff --git a/docs/TOOL_REFERENCE.md b/docs/TOOL_REFERENCE.md
+index 6c520cf..8f093df 100644
+--- a/docs/TOOL_REFERENCE.md
++++ b/docs/TOOL_REFERENCE.md
+@@ -1,6 +1,12 @@
+ # Tool reference
+ 
+-_Auto-generated by `scripts/gen_tool_reference.py` from the live tool surface + `tools/metadata.py`. Do not edit by hand._
++_Auto-generated by `scripts/gen_tool_reference.py` from the live tool registry + `tools/metadata.py`. Do not edit by hand._
++
++## Controlled Placement
++
++The managed Altium profile limits the catalogue below to 16 approved read operations and `pcb_move_components`. See [Managed Altium modes](CONFIG.md#managed-altium-modes).
++
++`pcb_get_components` includes the Altium `locked` flag. For `pcb_move_components`, supply the absolute path of the focused PCB, `units` (`mil` or `mm`), and `moves` with 1 to 64 unique designators. Each item requires at least one of `x`, `y` and `rotation`. Explicit rotation accepts 0, 90, 180 and 270 degrees. Omit it to preserve the component angle. `dry_run` defaults to true. Real movement needs a matching local permit and panel permission. The operation reports before, target and actual positions, including rollback status after errors.
+ 
+ **1077 tools advertised** across 22 categories, and 86 more reached through a family tool, a bulk tool or a tool's items (marked "through").
+ 
+@@ -601,7 +607,7 @@ _Auto-generated by `scripts/gen_tool_reference.py` from the live tool surface +
+ | `pcb_modify_bend_line` | silent | live_only | Change a bend line's radius, angle or fold order: the region it |
+ | `pcb_modify_layer` | silent | live_only | Tune properties on an existing copper layer. |
+ | `pcb_modify_polygon` | silent | live_only | Modify a polygon pour's properties and its pour options. |
+-| `pcb_move_components` | silent | simulator | Move and/or rotate MANY PCB components in ONE IPC round-trip. |
++| `pcb_move_components` | silent | simulator | Validate or move existing components on the active PCB. |
+ | `pcb_move_layer` | silent | live_only | Move a layer up or down the board's layer stack. |
+ | `pcb_move_tracks_to_layer` | silent | live_only | Move all tracks of a net to one layer, adding vias where needed. |
+ | `pcb_net_display` | silent | live_only | Read, or set, whether nets show their connection lines, |
+diff --git a/pyproject.toml b/pyproject.toml
+index e220aa7..e035cd2 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
+ 
+ [project]
+ name = "eda-agent"
+-version = "0.8.6"
+-description = "MCP server for EDA tool automation, currently supports Altium Designer. Around 650 tools for schematic, PCB, and library ops via DelphiScript bridge."
++version = "0.8.6+arina.1"
++description = "MCP server for 16 approved reads and scoped Altium PCB placement via DelphiScript."
+ readme = "README.md"
+ requires-python = ">=3.11"
+ license = "Apache-2.0"
+diff --git a/scripts/altium/PCB.pas b/scripts/altium/PCB.pas
+index 0590740..4f139aa 100644
+--- a/scripts/altium/PCB.pas
++++ b/scripts/altium/PCB.pas
+@@ -530,113 +530,6 @@ Begin
+     End;
+ End;
+ 
+-Function PCB_GetDesignRules(Params : String; RequestId : String) : String;
+-Var
+-    Board : IPCB_Board;
+-    Iterator : IPCB_BoardIterator;
+-    Rule : IPCB_Rule;
+-    JsonItems, RuleTypeStr, GapStr : String;
+-    First, FromSch, RuleChecked : Boolean;
+-    Count, GapIdx : Integer;
+-    GapNames, GapValues : TStringList;
+-    GapIter : IPCB_BoardIterator;
+-    ClearRule : IPCB_ClearanceConstraint;
+-    Kind : Integer;
+-Begin
+-    Board := GetPCBBoardAnywhere(0);
+-    If Board = Nil Then
+-    Begin
+-        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
+-        Exit;
+-    End;
+-
+-    { The clearance-family gaps first, typed, because the descriptor of a  }
+-    { Board Outline Clearance rule says Gap=0mil whatever it holds (see     }
+-    { ClearanceGapMM).                                                      }
+-    GapNames := TStringList.Create;
+-    GapValues := TStringList.Create;
+-    GapIter := Board.BoardIterator_Create;
+-    Try
+-        GapIter.AddFilter_ObjectSet(MkSet(eRuleObject));
+-        GapIter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+-        GapIter.AddFilter_Method(eProcessAll);
+-        ClearRule := GapIter.FirstPCBObject;
+-        While ClearRule <> Nil Do
+-        Begin
+-            Kind := -1;
+-            Try Kind := ClearRule.RuleKind; Except Kind := -1; End;
+-            If (Kind = eRule_Clearance) Or (Kind = 24) Or (Kind = 52) Or (Kind = 63) Then
+-            Begin
+-                GapStr := '';
+-                Try GapStr := FloatToJsonStr(CoordToMM(ClearRule.Gap)); Except End;
+-                If GapStr <> '' Then
+-                Begin
+-                    GapNames.Add(ClearRule.Name);
+-                    GapValues.Add(GapStr);
+-                End;
+-            End;
+-            ClearRule := GapIter.NextPCBObject;
+-        End;
+-    Finally
+-        Board.BoardIterator_Destroy(GapIter);
+-    End;
+-
+-    JsonItems := '';
+-    First := True;
+-    Count := 0;
+-
+-    Iterator := Board.BoardIterator_Create;
+-    Iterator.AddFilter_ObjectSet(MkSet(eRuleObject));
+-    Iterator.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
+-    Iterator.AddFilter_Method(eProcessAll);
+-
+-    Rule := Iterator.FirstPCBObject;
+-    While Rule <> Nil Do
+-    Begin
+-        If Not First Then JsonItems := JsonItems + ',';
+-        First := False;
+-
+-        // Get rule type as string
+-        Try
+-            RuleTypeStr := IntToStr(Rule.RuleKind);
+-        Except
+-            RuleTypeStr := 'unknown';
+-        End;
+-
+-        JsonItems := JsonItems + '{"name":"' + EscapeJsonString(Rule.Name) + '",'
+-            + '"rule_kind":' + RuleTypeStr + ','
+-            + '"enabled":' + BoolToJsonStr(Rule.Enabled) + ','
+-            + '"priority":' + IntToStr(Rule.Priority) + ','
+-            + '"scope_1":"' + EscapeJsonString(Rule.Scope1Expression) + '",'
+-            + '"scope_2":"' + EscapeJsonString(Rule.Scope2Expression) + '",'
+-            + '"comment":"' + EscapeJsonString(Rule.Comment) + '",'
+-            + '"descriptor":"' + EscapeJsonString(Rule.Descriptor) + '"';
+-        { True for a rule that comes from a directive or parameter on the    }
+-        { schematic: it is rewritten from there at the next update.          }
+-        FromSch := False;
+-        Try FromSch := Rule.DefinedByLogicalDocument; Except FromSch := False; End;
+-        JsonItems := JsonItems + ',"from_schematic":' + BoolToJsonStr(FromSch);
+-        { Whether a batch DRC checks it: a rule can be enabled and still  }
+-        { left out of every check (pcb_set_rules_enabled flips this).      }
+-        RuleChecked := True;
+-        Try RuleChecked := Rule.DRCEnabled; Except RuleChecked := True; End;
+-        JsonItems := JsonItems + ',"drc_enabled":' + BoolToJsonStr(RuleChecked);
+-        GapIdx := GapNames.IndexOf(Rule.Name);
+-        If GapIdx >= 0 Then
+-            JsonItems := JsonItems + ',"gap_mm":' + GapValues[GapIdx];
+-        JsonItems := JsonItems + '}';
+-        Inc(Count);
+-        Rule := Iterator.NextPCBObject;
+-    End;
+-    Board.BoardIterator_Destroy(Iterator);
+-    GapNames.Free;
+-    GapValues.Free;
+-
+-    Result := BuildSuccessResponse(RequestId,
+-        '{"rules":[' + JsonItems + '],"count":' + IntToStr(Count)
+-        + ',"board_path":"' + EscapeJsonString(Board.FileName) + '"}');
+-End;
+-
+ {..............................................................................}
+ { PCB_FindRuleByName - Helper to locate an IPCB_Rule by its Name                }
+ {..............................................................................}
+@@ -1429,12 +1322,306 @@ Begin
+     End;
+ 
+     Result := BuildSuccessResponse(RequestId,
+-        '{"name":"' + EscapeJsonString(Rule.Name) + '",'
+-        + '"rule_kind":' + IntToStr(Rule.RuleKind) + ','
+-        + '"enabled":' + BoolToJsonStr(Rule.Enabled) + ','
+-        + '"priority":' + IntToStr(Rule.Priority) + ','
+-        + '"descriptor":"' + EscapeJsonString(Rule.Descriptor) + '"'
+-        + GapField + '}');
++        '{"name":"' + EscapeJsonString(Rule.Name) + '",'
++        + '"rule_kind":' + IntToStr(Rule.RuleKind) + ','
++        + '"enabled":' + BoolToJsonStr(Rule.Enabled) + ','
++        + '"priority":' + IntToStr(Rule.Priority) + ','
++        + '"descriptor":"' + EscapeJsonString(Rule.Descriptor) + '"'
++        + GapField + '}');
++End;
++
++{ Audit-only readers for the rule details response. }
++Function AuditClearanceObjectName(Id : Integer) : String;
++Begin
++    If Id = 0 Then Result := 'Arc'
++    Else If Id = 1 Then Result := 'Track'
++    Else If Id = 9 Then Result := 'Hole'
++    Else Result := ClearanceKindName(Id);
++End;
++
++Function AuditOutlineEdgeName(Id : Integer) : String;
++Begin
++    Case Id Of
++        10: Result := 'OutlineEdge';
++        11: Result := 'CavityEdge';
++        12: Result := 'CutoutEdge';
++        13: Result := 'SplitBarrier';
++        14: Result := 'SplitContinuation';
++    End;
++End;
++
++Function AuditClearanceMatrix(R : IPCB_ClearanceConstraint) : String;
++Var
++    A, B, ProbeA, Value : Integer;
++    Cells, NameA, NameB, Key, Scope : String;
++Begin
++    Cells := '';
++    For A := 0 To 8 Do
++    Begin
++        NameA := AuditClearanceObjectName(A);
++        ProbeA := ClearanceKindByName(NameA);
++        For B := A To 9 Do
++        Begin
++            NameB := AuditClearanceObjectName(B);
++            Key := NameA + '-' + NameB;
++            If Cells <> '' Then Cells := Cells + ',';
++            { The primitive reader has no Hole probe. A negative Want selects read only. }
++            Value := -1;
++            If B < 9 Then Value := ClearanceCellAt(R, ProbeA, ClearanceKindByName(NameB), -1);
++            If Value < 0 Then Cells := Cells + JsonNull(Key)
++            Else Cells := Cells + JsonInt(Key, Value);
++        End;
++    End;
++    Scope := JsonNull('net_scope_id');
++    Try Scope := JsonInt('net_scope_id', Ord(R.NetScope)); Except End;
++    Result := JsonObj(JsonInt('coord_per_mil', 10000) + ',' + Scope + ','
++        + JsonStr('hole_clearance_status', 'unsupported') + ','
++        + JsonRaw('object_clearance_coord', JsonObj(Cells)));
++End;
++
++Function AuditRoutingLayerMatrix(Board : IPCB_Board; R : IPCB_RoutingLayersRule) : String;
++Var
++    LayerObj : IPCB_LayerObject_V7;
++    L : TLayer;
++    Rows, Allowed : String;
++Begin
++    Rows := '';
++    LayerObj := Board.LayerStack_V7.FirstLayer;
++    While LayerObj <> Nil Do
++    Begin
++        L := LayerObj.LayerID;
++        If (L >= eTopLayer) And (L <= eBottomLayer) Then
++        Begin
++            Allowed := JsonNull('allowed');
++            Try Allowed := JsonBool('allowed', R.RoutingLayers(L)); Except End;
++            If Rows <> '' Then Rows := Rows + ',';
++            Rows := Rows + JsonObj(JsonStr('name', LayerObj.Name) + ','
++                + JsonInt('layer_id', Ord(L)) + ',' + Allowed);
++        End;
++        LayerObj := Board.LayerStack_V7.NextLayer(LayerObj);
++    End;
++    Result := JsonObj(JsonRaw('routing_layers', '[' + Rows + ']'));
++End;
++
++Function AuditBoardOutlineMatrix(R : IPCB_BoardOutlineClearanceConstraint) : String;
++Var
++    Obj, Edge, Value : Integer;
++    Cells, Key : String;
++Begin
++    Cells := '';
++    For Edge := 10 To 14 Do
++        For Obj := 0 To 8 Do
++        Begin
++            Key := AuditClearanceObjectName(Obj) + '-' + AuditOutlineEdgeName(Edge);
++            If Cells <> '' Then Cells := Cells + ',';
++            Value := -1;
++            Try Value := R.GetClearance(Obj, Edge); Except End;
++            If Value < 0 Then Cells := Cells + JsonNull(Key)
++            Else Cells := Cells + JsonInt(Key, Value);
++        End;
++    Result := JsonObj(JsonInt('coord_per_mil', 10000) + ','
++        + JsonRaw('edge_clearance_coord', JsonObj(Cells)));
++End;
++
++Function AuditRuleMatrix(Board : IPCB_Board; RuleName : String; Kind : Integer) : String;
++Var
++    Iter : IPCB_BoardIterator;
++    Clear : IPCB_ClearanceConstraint;
++    Routes : IPCB_RoutingLayersRule;
++    Outline : IPCB_BoardOutlineClearanceConstraint;
++Begin
++    Result := JsonObj(JsonStr('status', 'unsupported_rule_kind'));
++    If (Kind <> eRule_Clearance) And (Kind <> 9) And (Kind <> 63) Then Exit;
++
++    Result := JsonObj(JsonStr('status', 'rule_not_found'));
++    Iter := Board.BoardIterator_Create;
++    Try
++        Iter.AddFilter_ObjectSet(MkSet(eRuleObject));
++        Iter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
++        Iter.AddFilter_Method(eProcessAll);
++        If Kind = eRule_Clearance Then
++        Begin
++            Clear := Iter.FirstPCBObject;
++            While Clear <> Nil Do
++            Begin
++                If (Clear.RuleKind = Kind) And (Clear.Name = RuleName) Then
++                Begin
++                    Result := AuditClearanceMatrix(Clear);
++                    Break;
++                End;
++                Clear := Iter.NextPCBObject;
++            End;
++        End
++        Else If Kind = 9 Then
++        Begin
++            Routes := Iter.FirstPCBObject;
++            While Routes <> Nil Do
++            Begin
++                If (Routes.RuleKind = Kind) And (Routes.Name = RuleName) Then
++                Begin
++                    Result := AuditRoutingLayerMatrix(Board, Routes);
++                    Break;
++                End;
++                Routes := Iter.NextPCBObject;
++            End;
++        End
++        Else
++        Begin
++            Outline := Iter.FirstPCBObject;
++            While Outline <> Nil Do
++            Begin
++                If (Outline.RuleKind = Kind) And (Outline.Name = RuleName) Then
++                Begin
++                    Result := AuditBoardOutlineMatrix(Outline);
++                    Break;
++                End;
++                Outline := Iter.NextPCBObject;
++            End;
++        End;
++    Finally
++        Board.BoardIterator_Destroy(Iter);
++    End;
++End;
++
++Function PCB_GetDesignRules(Params : String; RequestId : String) : String;
++Var
++    Board : IPCB_Board;
++    Iterator : IPCB_BoardIterator;
++    Rule : IPCB_Rule;
++    JsonItems, RuleTypeStr, GapStr : String;
++    First, FromSch, RuleChecked : Boolean;
++    Count, GapIdx : Integer;
++    GapNames, GapValues : TStringList;
++    GapIter : IPCB_BoardIterator;
++    ClearRule : IPCB_ClearanceConstraint;
++    Kind : Integer;
++    RuleName, ExpectedPath : String;
++Begin
++    Board := GetPCBBoardAnywhere(0);
++    If Board = Nil Then
++    Begin
++        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
++        Exit;
++    End;
++
++    If ExtractJsonValue(Params, 'details') = 'true' Then
++    Begin
++        RuleName := ExtractJsonValue(Params, 'rule_name');
++        ExpectedPath := ExtractJsonValue(Params, 'board_path');
++        If (RuleName = '') Or (ExpectedPath = '') Then
++        Begin
++            Result := BuildErrorResponse(RequestId, 'MISSING_PARAM',
++                'Detail reads require rule_name and the full board_path');
++            Exit;
++        End;
++        If LowerCase(Board.FileName) <> LowerCase(ExpectedPath) Then
++        Begin
++            Result := BuildErrorResponse(RequestId, 'BOARD_MISMATCH',
++                'The active PCB is ' + Board.FileName);
++            Exit;
++        End;
++        Rule := PCB_FindRuleByName(Board, RuleName);
++        If Rule = Nil Then
++        Begin
++            Result := BuildErrorResponse(RequestId, 'NOT_FOUND', 'Rule not found: ' + RuleName);
++            Exit;
++        End;
++        Kind := Rule.RuleKind;
++        Result := BuildSuccessResponse(RequestId, JsonObj(
++            JsonStr('board_path', Board.FileName) + ',' + JsonStr('name', Rule.Name) + ','
++            + JsonInt('rule_kind', Kind) + ',' + JsonInt('priority', Rule.Priority) + ','
++            + JsonBool('enabled', Rule.Enabled) + ',' + JsonBool('drc_enabled', Rule.DRCEnabled) + ','
++            + JsonStr('scope_1', Rule.Scope1Expression) + ','
++            + JsonStr('scope_2', Rule.Scope2Expression) + ','
++            + JsonRaw('details', AuditRuleMatrix(Board, RuleName, Kind))));
++        Exit;
++    End;
++
++    { The clearance-family gaps first, typed, because the descriptor of a  }
++    { Board Outline Clearance rule says Gap=0mil whatever it holds (see     }
++    { ClearanceGapMM).                                                      }
++    GapNames := TStringList.Create;
++    GapValues := TStringList.Create;
++    GapIter := Board.BoardIterator_Create;
++    Try
++        GapIter.AddFilter_ObjectSet(MkSet(eRuleObject));
++        GapIter.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
++        GapIter.AddFilter_Method(eProcessAll);
++        ClearRule := GapIter.FirstPCBObject;
++        While ClearRule <> Nil Do
++        Begin
++            Kind := -1;
++            Try Kind := ClearRule.RuleKind; Except Kind := -1; End;
++            If (Kind = eRule_Clearance) Or (Kind = 24) Or (Kind = 52) Or (Kind = 63) Then
++            Begin
++                GapStr := '';
++                Try GapStr := FloatToJsonStr(CoordToMM(ClearRule.Gap)); Except End;
++                If GapStr <> '' Then
++                Begin
++                    GapNames.Add(ClearRule.Name);
++                    GapValues.Add(GapStr);
++                End;
++            End;
++            ClearRule := GapIter.NextPCBObject;
++        End;
++    Finally
++        Board.BoardIterator_Destroy(GapIter);
++    End;
++
++    JsonItems := '';
++    First := True;
++    Count := 0;
++
++    Iterator := Board.BoardIterator_Create;
++    Iterator.AddFilter_ObjectSet(MkSet(eRuleObject));
++    Iterator.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
++    Iterator.AddFilter_Method(eProcessAll);
++
++    Rule := Iterator.FirstPCBObject;
++    While Rule <> Nil Do
++    Begin
++        If Not First Then JsonItems := JsonItems + ',';
++        First := False;
++
++        // Get rule type as string
++        Try
++            RuleTypeStr := IntToStr(Rule.RuleKind);
++        Except
++            RuleTypeStr := 'unknown';
++        End;
++
++        JsonItems := JsonItems + '{"name":"' + EscapeJsonString(Rule.Name) + '",'
++            + '"rule_kind":' + RuleTypeStr + ','
++            + '"enabled":' + BoolToJsonStr(Rule.Enabled) + ','
++            + '"priority":' + IntToStr(Rule.Priority) + ','
++            + '"scope_1":"' + EscapeJsonString(Rule.Scope1Expression) + '",'
++            + '"scope_2":"' + EscapeJsonString(Rule.Scope2Expression) + '",'
++            + '"comment":"' + EscapeJsonString(Rule.Comment) + '",'
++            + '"descriptor":"' + EscapeJsonString(Rule.Descriptor) + '"';
++        { True for a rule that comes from a directive or parameter on the    }
++        { schematic: it is rewritten from there at the next update.          }
++        FromSch := False;
++        Try FromSch := Rule.DefinedByLogicalDocument; Except FromSch := False; End;
++        JsonItems := JsonItems + ',"from_schematic":' + BoolToJsonStr(FromSch);
++        { Whether a batch DRC checks it: a rule can be enabled and still  }
++        { left out of every check (pcb_set_rules_enabled flips this).      }
++        RuleChecked := True;
++        Try RuleChecked := Rule.DRCEnabled; Except RuleChecked := True; End;
++        JsonItems := JsonItems + ',"drc_enabled":' + BoolToJsonStr(RuleChecked);
++        GapIdx := GapNames.IndexOf(Rule.Name);
++        If GapIdx >= 0 Then
++            JsonItems := JsonItems + ',"gap_mm":' + GapValues[GapIdx];
++        JsonItems := JsonItems + '}';
++        Inc(Count);
++        Rule := Iterator.NextPCBObject;
++    End;
++    Board.BoardIterator_Destroy(Iterator);
++    GapNames.Free;
++    GapValues.Free;
++
++    Result := BuildSuccessResponse(RequestId,
++        '{"rules":[' + JsonItems + '],"count":' + IntToStr(Count)
++        + ',"board_path":"' + EscapeJsonString(Board.FileName) + '"}');
+ End;
+ 
+ Function RuleExtrasFanout(Board : IPCB_Board; RuleName, StyleS, DirS, BgaDirS, BgaViaS, GridS : String; Var Missed : String) : String;
+@@ -3430,6 +3617,7 @@ Begin
+             + '"rotation":' + FloatToJsonStr(Comp.Rotation) + ','
+             + '"layer":"' + EscapeJsonString(LayerStr) + '",'
+             + '"footprint":"' + EscapeJsonString(Footprint) + '",'
++            + JsonBool('locked', Not Comp.Moveable) + ','
+             + '"source_designator":"' + EscapeJsonString(SrcDesignator) + '",'
+             + '"height_mils":' + FloatToJsonStr(HeightMils) + ','
+             + HeightJson
+@@ -5798,192 +5986,466 @@ End;
+ { it: that broadcast after a bulk edit stopped the script engine ("Could not }
+ { convert variant of type (OleStr) into type (Double)").                     }
+ {                                                                              }
+-{ Save runs once at the end of the whole batch.                               }
++{ The placement operation leaves document saving to the operator.           }
+ {..............................................................................}
+ 
++{ Local operator scope. Shared with the Python gate. No grant by default. }
++Function PlacementAuthorized(Params : String; Var Names : String) : Boolean;
++Var Content, Target : String;
++Begin
++    Result := False;
++    If Not FileExists(WorkspaceDir + 'placement-permit.json') Then Exit;
++    Content := ReadFileContent(WorkspaceDir + 'placement-permit.json');
++    If Content = '' Then Exit;
++    Target := CanonicalPathValue('board_path', ExtractJsonValue(Content, 'board_path'));
++    Names := UpperCase(ExtractJsonValue(Content, 'designators'));
++    Result := (Target <> '') And (Names <> '')
++        And (UpperCase(Target) = UpperCase(CanonicalPathValue('board_path',
++            ExtractJsonValue(Params, 'board_path'))));
++End;
++
++Function PlacementToken(Var Fields : String; Separator : String) : String;
++Var P : Integer;
++Begin
++    P := Pos(Separator, Fields);
++    If P = 0 Then
++    Begin
++        Result := Fields;
++        Fields := '';
++    End
++    Else
++    Begin
++        Result := Copy(Fields, 1, P - 1);
++        Delete(Fields, 1, P);
++    End;
++End;
++
++Function PlacementFind(Board : IPCB_Board; Name : String) : IPCB_Component;
++Var
++    Iterator : IPCB_BoardIterator;
++    Comp : IPCB_Component;
++Begin
++    Result := Nil;
++    Iterator := Board.BoardIterator_Create;
++    Try
++        Iterator.AddFilter_ObjectSet(MkSet(eComponentObject));
++        Iterator.AddFilter_IPCB_LayerSet(LayerSet.AllLayers);
++        Iterator.AddFilter_Method(eProcessAll);
++        Comp := Iterator.FirstPCBObject;
++        While Comp <> Nil Do
++        Begin
++            If UpperCase(Comp.Name.Text) = UpperCase(Name) Then
++            Begin
++                If Result <> Nil Then
++                Begin
++                    Result := Nil;
++                    Exit;
++                End;
++                Result := Comp;
++            End;
++            Comp := Iterator.NextPCBObject;
++        End;
++    Finally
++        Board.BoardIterator_Destroy(Iterator);
++    End;
++End;
++
++Function PlacementReadCoord(Text : String; Var Value : Integer) : Boolean;
++Var Digits : String;
++Begin
++    Result := False;
++    If (Text <> Trim(Text)) Or Not IsIntStr(Text) Then Exit;
++    Digits := Text;
++    If Copy(Text, 1, 1) = '-' Then Digits := Copy(Text, 2, Length(Text));
++    If (Length(Digits) > 10) Or ((Length(Digits) = 10) And (Digits <> '1000000000')) Then Exit;
++    Value := StrToInt(Text);
++    Result := IntToStr(Value) = Text;
++End;
++
++Function PlacementReadTurn(Text : String; Var Value : Double) : Boolean;
++Begin
++    Result := True;
++    Case Text Of
++        '0': Value := 0;
++        '90': Value := 90;
++        '180': Value := 180;
++        '270': Value := 270;
++    Else
++        Result := False;
++    End;
++End;
++
++Function PlacementAngleEqual(A, B : Double) : Boolean;
++Begin
++    Result := (Abs(A - B) <= 0.000001) Or (Abs(Abs(A - B) - 360) <= 0.000001);
++End;
++
++{ Only internally generated fields enter the plan. Validate both snapshots
++  before the first edit. Use matching native float converters because the
++  general bridge parser rejects signed exponents and expects a dot. }
++Function PlacementAppendState(Plan : TStringList; X, Y : Integer; Angle : Double) : Boolean;
++Var SX, SY, SA : String;
++    RoundTrip : Double;
++Begin
++    Result := False;
++    If FloatToJsonStr(Angle) = 'null' Then Exit;
++    SX := IntToStr(X);
++    SY := IntToStr(Y);
++    SA := FloatToJsonStr(Angle);
++    If (SA = '') Or (SA = 'null') Then Exit;
++    Try
++        RoundTrip := JsonParseFloat(SA);
++        If (StrToInt(SX) <> X) Or (StrToInt(SY) <> Y)
++            Or (FloatToJsonStr(RoundTrip) <> SA)
++            Or Not PlacementAngleEqual(RoundTrip, Angle) Then Exit;
++    Except Exit; End;
++    Plan.Add(SX);
++    Plan.Add(SY);
++    Plan.Add(SA);
++    Result := True;
++End;
++
++Function PlacementMatches(Comp : IPCB_Component; X, Y : Integer; Angle : Double) : Boolean;
++Begin
++    Result := (Comp.x = X) And (Comp.y = Y) And PlacementAngleEqual(Comp.Rotation, Angle);
++End;
++
++{ Rotation first, then move the origin and owned primitives as in the original handler. }
++Function PlacementSet(Comp : IPCB_Component; X, Y : Integer; Angle : Double) : Boolean;
++Var DX, DY : Double;
++Begin
++    Result := True;
++    If PlacementMatches(Comp, X, Y, Angle) Then Exit;
++    Result := False;
++    PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
++        PCBM_BeginModify, c_NoEventData);
++    Try
++        If Not PlacementAngleEqual(Comp.Rotation, Angle) Then Comp.Rotation := Angle;
++        DX := 1.0 * X - Comp.x;
++        DY := 1.0 * Y - Comp.y;
++        If (Abs(DX) >= 65536.0 * 32768) Or (Abs(DY) >= 65536.0 * 32768) Then Exit;
++        If (DX <> 0) Or (DY <> 0) Then Comp.MoveByXY(Round(DX), Round(DY));
++        Result := PlacementMatches(Comp, X, Y, Angle);
++    Finally
++        PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
++            PCBM_EndModify, c_NoEventData);
++    End;
++End;
++
++Function PlacementState(X, Y : Integer; Angle : Double; Units : String) : String;
++Begin
++    Result := JsonObj(JsonFloat('x', CoordToUnits(X, Units)) + ','
++        + JsonFloat('y', CoordToUnits(Y, Units)) + ',' + JsonFloat('rotation', Angle));
++End;
++
++Function PlacementRejectedRows(Board : IPCB_Board; Packet, Units : String) : String;
++Var
++    Fields, Name, State : String;
++    Comp : IPCB_Component;
++    Count : Integer;
++Begin
++    Result := '';
++    Count := 0;
++    While (Packet <> '') And (Count < 64) Do
++    Begin
++        Inc(Count);
++        Fields := PlacementToken(Packet, '|');
++        Name := PlacementToken(Fields, ',');
++        State := 'null';
++        Try
++            Comp := PlacementFind(Board, Name);
++            If Comp <> Nil Then
++                State := PlacementState(Comp.x, Comp.y, Comp.Rotation, Units);
++        Except End;
++        If Result <> '' Then Result := Result + ',';
++        Result := Result + JsonObj(JsonStr('designator', Name) + ','
++            + JsonStr('status', 'validation_rejected') + ','
++            + JsonRaw('before', State) + ',' + JsonRaw('after', State));
++    End;
++    Result := '[' + Result + ']';
++End;
++
++Procedure PlacementNets(Comp : IPCB_Component; Nets : TStringList);
++Var
++    Iterator : IPCB_GroupIterator;
++    Pad : IPCB_Pad;
++Begin
++    Iterator := Comp.GroupIterator_Create;
++    Try
++        Iterator.AddFilter_ObjectSet(MkSet(ePadObject));
++        Pad := Iterator.FirstPCBObject;
++        While Pad <> Nil Do
++        Begin
++            If Pad.Net <> Nil Then
++                If Nets.IndexOf(Pad.Net.Name) < 0 Then Nets.Add(Pad.Net.Name);
++            Pad := Iterator.NextPCBObject;
++        End;
++    Finally
++        Comp.GroupIterator_Destroy(Iterator);
++    End;
++End;
++
+ Function PCB_BatchMoveComponents(Params : String; RequestId : String) : String;
+ Var
+     Board : IPCB_Board;
+     Comp : IPCB_Component;
+-    MovesStr, MoveStr, Remaining : String;
+-    PipePos, CommaPos, Applied, Failed, FieldIdx : Integer;
+-    { 4 named locals instead of `Array[0..3] Of String` - fixed-size       }
+-    { string arrays as function locals corrupt the function return slot   }
+-    { in DelphiScript, see [[delphiscript_fixed_string_array_bug]].       }
+-    Desig, XStr, YStr, RotStr, Token : String;
+-    NewX, NewY : Double;
+-    NewRot : Double;
+-    HasX, HasY, HasRot : Boolean;
+-    CurX, CurY, DeltaX, DeltaY : Integer;
+-    MovedNets : TStringList;
+-    PadIter : IPCB_GroupIterator;
+-    Pad : IPCB_Pad;
+     NetObj : IPCB_Net;
+-    NI : Integer;
++    Names, Plan, Nets : TStringList;
++    Path, Units, DryText, Moves, Packet, Entry, Fields, Name, XText, YText, AText, Allowed : String;
++    Items, ItemStatus, Before, Target, After, Failure, Rollback : String;
++    X, Y, OriginalX, OriginalY, I, K, Attempted, Count, Changed : Integer;
++    Angle, OriginalAngle : Double;
++    Dry, Valid, RestoreVerified, RefreshOK, RestoreCompleted, NeedsEdit : Boolean;
+ Begin
++    Path := CanonicalPathValue('board_path', ExtractJsonValue(Params, 'board_path'));
++    Units := ExtractJsonValue(Params, 'units');
++    DryText := ExtractJsonValue(Params, 'dry_run');
++    Dry := DryText = 'true';
++    If (Path = '') Or ((DryText <> 'true') And (DryText <> 'false'))
++        Or ((Units <> 'mil') And (Units <> 'mm')) Then
++    Begin
++        Result := BuildErrorResponse(RequestId, 'INVALID_MOVE', 'Explicit path, units and dry_run required');
++        Exit;
++    End;
++    If Not Dry Then
++        If Not PlacementAuthorized(Params, Allowed) Then
++        Begin
++            Result := BuildErrorResponse(RequestId, 'PLACEMENT_PERMIT_REQUIRED', 'The active placement permit must name this board');
++            Exit;
++        End;
++    If UpperCase(CurrentFocusedDocPath(0)) <> UpperCase(Path) Then
++    Begin
++        Result := BuildErrorResponse(RequestId, 'BOARD_MISMATCH', 'The requested PCB must be the active document');
++        Exit;
++    End;
+     Board := GetPCBBoardAnywhere(0);
+     If Board = Nil Then
+     Begin
+-        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No PCB document is active');
++        Result := BuildErrorResponse(RequestId, 'NO_PCB', 'No active PCB');
+         Exit;
+     End;
+-
+-    MovesStr := ExtractJsonValue(Params, 'moves');
+-    If MovesStr = '' Then
++    If UpperCase(Board.FileName) <> UpperCase(Path) Then
+     Begin
+-        Result := BuildErrorResponse(RequestId, 'MISSING_PARAM', 'moves parameter required');
++        Result := BuildErrorResponse(RequestId, 'BOARD_MISMATCH', Board.FileName);
+         Exit;
+     End;
+ 
+-    Applied := 0;
+-    Failed := 0;
+-    Remaining := MovesStr;
+-    MovedNets := TStringList.Create;
+-
+-    { One edit round for every part: a round per part cost about 360 ms. }
+-    PcbBeginEdit(0);
++    Moves := ExtractJsonValue(Params, 'moves');
++    Packet := Moves;
++    Names := TStringList.Create;
++    Plan := TStringList.Create;
++    Nets := TStringList.Create;
+     Try
+-    While Length(Remaining) > 0 Do
+-    Begin
+-        PipePos := Pos('|', Remaining);
+-        If PipePos = 0 Then
+-        Begin
+-            MoveStr := Remaining;
+-            Remaining := '';
+-        End
+-        Else
+-        Begin
+-            MoveStr := Copy(Remaining, 1, PipePos - 1);
+-            Remaining := Copy(Remaining, PipePos + 1, Length(Remaining));
+-        End;
+-
+-        If MoveStr = '' Then Continue;
+-
+-        Desig := '';
+-        XStr := '';
+-        YStr := '';
+-        RotStr := '';
+-        FieldIdx := 0;
+-        While (MoveStr <> '') And (FieldIdx <= 3) Do
+-        Begin
+-            CommaPos := Pos(',', MoveStr);
+-            If CommaPos = 0 Then
+-            Begin
+-                Token := MoveStr;
+-                MoveStr := '';
+-            End
++        Failure := '';
++        NeedsEdit := False;
++        If Moves = '' Then Failure := 'At least one component is required';
++        While (Moves <> '') And (Failure = '') Do
++        Begin
++            Entry := PlacementToken(Moves, '|');
++            Fields := Entry;
++            Name := PlacementToken(Fields, ',');
++            XText := PlacementToken(Fields, ',');
++            YText := PlacementToken(Fields, ',');
++            AText := PlacementToken(Fields, ',');
++            If (Name = '') Or (Entry <> Name + ',' + XText + ',' + YText + ',' + AText)
++                Or (Fields <> '') Or (Names.Count >= 64)
++                Or ((XText = '') And (YText = '') And (AText = ''))
++                Or (Names.IndexOf(UpperCase(Name)) >= 0) Then
++                Failure := 'Invalid or duplicate component in packet: ' + Name
+             Else
+             Begin
+-                Token := Copy(MoveStr, 1, CommaPos - 1);
+-                MoveStr := Copy(MoveStr, CommaPos + 1, Length(MoveStr));
+-            End;
+-            Case FieldIdx Of
+-                0: Desig := Token;
+-                1: XStr := Token;
+-                2: YStr := Token;
+-                3: RotStr := Token;
++                Comp := PlacementFind(Board, Name);
++                If (Not Dry) And (Pos('|' + UpperCase(Name) + '|', '|' + Allowed + '|') = 0) Then
++                    Failure := 'Component outside placement permit: ' + Name
++                Else If Comp = Nil Then Failure := 'Component missing or ambiguous: ' + Name
++                Else If Not Comp.Moveable Then Failure := 'Component is Locked: ' + Name
++                Else
++                Begin
++                    OriginalX := Comp.x;
++                    OriginalY := Comp.y;
++                    OriginalAngle := Comp.Rotation;
++                    X := OriginalX;
++                    Y := OriginalY;
++                    Angle := OriginalAngle;
++                    If (XText <> '') And Not PlacementReadCoord(XText, X) Then
++                        Failure := 'Invalid X coordinate: ' + Name
++                    Else If (YText <> '') And Not PlacementReadCoord(YText, Y) Then
++                        Failure := 'Invalid Y coordinate: ' + Name
++                    Else If (AText <> '') And Not PlacementReadTurn(AText, Angle) Then
++                        Failure := 'Rotation must be 0, 90, 180 or 270 degrees: ' + Name
++                    Else If (Abs(1.0 * X - OriginalX) >= 65536.0 * 32768)
++                        Or (Abs(1.0 * Y - OriginalY) >= 65536.0 * 32768) Then
++                        Failure := 'Invalid position: ' + Name
++                    Else If Not PlacementAppendState(Plan, OriginalX, OriginalY, OriginalAngle) Then
++                        Failure := 'Original placement cannot be represented: ' + Name
++                    Else If Not PlacementAppendState(Plan, X, Y, Angle) Then
++                        Failure := 'Target placement cannot be represented: ' + Name
++                    Else
++                    Begin
++                        Names.Add(UpperCase(Name));
++                        If Not PlacementMatches(Comp, X, Y, Angle) Then NeedsEdit := True;
++                    End;
++                End;
+             End;
+-            FieldIdx := FieldIdx + 1;
+         End;
+-
+-        If Desig = '' Then
++        If Failure <> '' Then
+         Begin
+-            Failed := Failed + 1;
+-            Continue;
++            Result := BuildSuccessResponse(RequestId, JsonObj(JsonBool('ok', False) + ','
++                + JsonStr('code', 'VALIDATION_FAILED') + ',' + JsonStr('reason', Failure) + ','
++                + JsonStr('board_path', Path) + ',' + JsonStr('units', Units) + ','
++                + JsonStr('rotation_units', 'degrees') + ',' + JsonBool('dry_run', Dry) + ','
++                + JsonInt('moves_applied', 0) + ',' + JsonStr('rollback', 'not_needed') + ','
++                + JsonRaw('components', PlacementRejectedRows(Board, Packet, Units))));
++            Exit;
+         End;
+ 
+-        Comp := Board.GetPcbComponentByRefDes(Desig);
+-        If Comp = Nil Then
++        Count := Names.Count;
++        Attempted := -1;
++        Changed := 0;
++        Rollback := 'not_needed';
++        RefreshOK := True;
++        If (Not Dry) And NeedsEdit Then
+         Begin
+-            Failed := Failed + 1;
+-            Continue;
+-        End;
+-
+-        HasX := (XStr <> '');
+-        HasY := (YStr <> '');
+-        HasRot := (RotStr <> '');
+-
+-        If HasX Then NewX := StrToFloatDef(XStr, 0);
+-        If HasY Then NewY := StrToFloatDef(YStr, 0);
+-        If HasRot Then NewRot := StrToFloatDef(RotStr, 0);
+-
+-        PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
+-            PCBM_BeginModify, c_NoEventData);
+-        Try
+-
+-            { MOVED, NOT ASSIGNED, and the pour is how you find out.
+-              A component owns its pads. Writing Comp.x moves the
+-              component record and leaves every child pad at its old
+-              coordinate in the board's own structures, so the polygon
+-              engine keeps clearing the hole where the part used to be.
+-              Reported from a live board: a part was moved through here,
+-              repoured, and the copper still avoided the old pad while
+-              shorting the new one; repouring from the menu did not help,
+-              because the board still believed the pad had not moved.
+-
+-              MoveByXY is inherited from IPCB_Primitive, PCB_Place3DBody
+-              and PCB_ReplicateLayout already call it, and four published
+-              scripts move a component with it, so it is not an undeclared
+-              identifier. The delta is taken from where the component
+-              actually is, and rotation is applied first so the move lands
+-              the origin exactly where the caller asked whatever the
+-              rotation did to it. }
+-            If HasRot Then Comp.Rotation := NewRot;
+-            If HasX Or HasY Then
+-            Begin
+-                CurX := Comp.x;
+-                CurY := Comp.y;
+-                If HasX Then DeltaX := MilsToCoordF(NewX) - CurX Else DeltaX := 0;
+-                If HasY Then DeltaY := MilsToCoordF(NewY) - CurY Else DeltaY := 0;
+-                If (DeltaX <> 0) Or (DeltaY <> 0) Then
+-                    Comp.MoveByXY(DeltaX, DeltaY);
++            Try
++                PcbBeginEdit(0);
++                Try
++                    For I := 0 To Count - 1 Do
++                    Begin
++                        Comp := PlacementFind(Board, Names[I]);
++                        If Comp = Nil Then
++                        Begin
++                            Failure := 'Component no longer resolves: ' + Names[I];
++                            Break;
++                        End;
++                        K := I * 6;
++                        If (Not Comp.Moveable) Or Not PlacementMatches(Comp, StrToInt(Plan[K]),
++                            StrToInt(Plan[K+1]), JsonParseFloat(Plan[K+2])) Then
++                        Begin
++                            Failure := 'Component state changed since validation: ' + Names[I];
++                            Break;
++                        End;
++                        X := StrToInt(Plan[K+3]);
++                        Y := StrToInt(Plan[K+4]);
++                        Angle := JsonParseFloat(Plan[K+5]);
++                        If Not PlacementMatches(Comp, X, Y, Angle) Then
++                        Begin
++                            PlacementNets(Comp, Nets);
++                            Attempted := I;
++                            If Not PlacementSet(Comp, X, Y, Angle) Then
++                            Begin
++                                Failure := 'Placement readback failed: ' + Names[I];
++                                Break;
++                            End;
++                            Inc(Changed);
++                        End;
++                    End;
++                Finally
++                    PcbEndEdit(0);
++                End;
++                For I := 0 To Count - 1 Do
++                Begin
++                    If Failure <> '' Then Break;
++                    K := I * 6;
++                    Comp := PlacementFind(Board, Names[I]);
++                    If Comp = Nil Then Failure := 'Component missing after edit: ' + Names[I]
++                    Else If Not PlacementMatches(Comp, StrToInt(Plan[K+3]), StrToInt(Plan[K+4]),
++                        JsonParseFloat(Plan[K+5])) Then Failure := 'Final readback differs: ' + Names[I];
++                End;
++            Except
++                Failure := 'Edit or readback failed. See component results and rollback status';
+             End;
+-
+-        Finally
+-            PCBServer.SendMessageToRobots(Comp.I_ObjectAddress, c_Broadcast,
+-                PCBM_EndModify, c_NoEventData);
+-        End;
+-
+-        { The nets of its pads, for the ratsnest below. }
+-        PadIter := Comp.GroupIterator_Create;
+-        Try
+-            PadIter.AddFilter_ObjectSet(MkSet(ePadObject));
+-            Pad := PadIter.FirstPCBObject;
+-            While Pad <> Nil Do
++            If (Failure <> '') And (Attempted >= 0) Then
+             Begin
++                RestoreCompleted := True;
+                 Try
+-                    If Pad.Net <> Nil Then
+-                        If MovedNets.IndexOf(Pad.Net.Name) < 0 Then
+-                            MovedNets.Add(Pad.Net.Name);
+-                Except End;
+-                Pad := PadIter.NextPCBObject;
++                    PcbBeginEdit(0);
++                    Try
++                        For I := Attempted Downto 0 Do
++                        Begin
++                            Try
++                                Comp := PlacementFind(Board, Names[I]);
++                                If Comp = Nil Then RestoreCompleted := False
++                                Else
++                                Begin
++                                    K := I * 6;
++                                    If Not PlacementSet(Comp, StrToInt(Plan[K]), StrToInt(Plan[K+1]),
++                                        JsonParseFloat(Plan[K+2])) Then RestoreCompleted := False;
++                                End;
++                            Except RestoreCompleted := False; End;
++                        End;
++                    Finally
++                        PcbEndEdit(0);
++                    End;
++                Except RestoreCompleted := False; End;
++                If RestoreCompleted Then Rollback := 'pending_readback'
++                Else Rollback := 'unverified';
++            End;
++            If Attempted >= 0 Then
++            Begin
++                For I := 0 To Nets.Count - 1 Do
++                Begin
++                    Try
++                        NetObj := FindNetByName(Board, Nets[I]);
++                        If NetObj <> Nil Then Board.AnalyzeNet(NetObj);
++                    Except RefreshOK := False; End;
++                End;
++                Try MarkDocDirtyByPath(Board.FileName); Except RefreshOK := False; End;
+             End;
+-        Finally
+-            Comp.GroupIterator_Destroy(PadIter);
+         End;
+ 
+-        Applied := Applied + 1;
+-    End;
++        Items := '';
++        RestoreVerified := True;
++        For I := 0 To Count - 1 Do
++        Begin
++            K := I * 6;
++            Before := PlacementState(StrToInt(Plan[K]), StrToInt(Plan[K+1]),
++                JsonParseFloat(Plan[K+2]), Units);
++            Target := PlacementState(StrToInt(Plan[K+3]), StrToInt(Plan[K+4]),
++                JsonParseFloat(Plan[K+5]), Units);
++            After := 'null';
++            Valid := False;
++            Name := Names[I];
++            Try
++                Comp := PlacementFind(Board, Name);
++                If Comp <> Nil Then
++                Begin
++                    Name := Comp.Name.Text;
++                    After := PlacementState(Comp.x, Comp.y, Comp.Rotation, Units);
++                    Valid := PlacementMatches(Comp, StrToInt(Plan[K]), StrToInt(Plan[K+1]),
++                        JsonParseFloat(Plan[K+2]));
++                End;
++            Except End;
++            If Not Valid Then RestoreVerified := False;
++            If Dry Then ItemStatus := 'validated'
++            Else If After = 'null' Then ItemStatus := 'unverified'
++            Else If Failure = '' Then
++            Begin
++                If Valid Then ItemStatus := 'unchanged' Else ItemStatus := 'moved';
++            End
++            Else If Valid Then ItemStatus := 'original_position_observed'
++            Else ItemStatus := 'differs_from_original';
++            If Items <> '' Then Items := Items + ',';
++            Items := Items + JsonObj(JsonStr('designator', Name) + ',' + JsonStr('status', ItemStatus)
++                + ',' + JsonRaw('before', Before) + ',' + JsonRaw('target', Target)
++                + ',' + JsonRaw('after', After));
++        End;
++        If Rollback = 'pending_readback' Then
++            If RestoreVerified Then Rollback := 'verified' Else Rollback := 'unverified';
++        If Rollback = 'unverified' Then
++            Target := JsonRaw('moves_applied', 'null')
++        Else If Failure <> '' Then Target := JsonInt('moves_applied', 0)
++        Else Target := JsonInt('moves_applied', Changed);
++        Result := BuildSuccessResponse(RequestId, JsonObj(JsonBool('ok', Failure = '') + ','
++            + JsonStr('board_path', Path) + ',' + JsonStr('units', Units) + ','
++            + JsonStr('rotation_units', 'degrees') + ',' + JsonBool('dry_run', Dry) + ','
++            + Target + ',' + JsonStr('rollback', Rollback) + ','
++            + JsonBool('refresh_ok', RefreshOK) + ',' + JsonStr('reason', Failure) + ','
++            + JsonRaw('components', '[' + Items + ']')));
+     Finally
+-        PcbEndEdit(0);
+-    End;
+-
+-    { Measured: after a scripted move the connection lines still ran to
+-      where the parts had been, off the board, until the nets were
+-      analysed again; the editor does this itself after a hand move. }
+-    For NI := 0 To MovedNets.Count - 1 Do
+-    Begin
+-        NetObj := FindNetByName(Board, MovedNets[NI]);
+-        If NetObj <> Nil Then
+-            Try Board.AnalyzeNet(NetObj); Except End;
++        Nets.Free;
++        Plan.Free;
++        Names.Free;
+     End;
+-    MovedNets.Free;
+-
+-    MarkDocDirtyByPath(Board.FileName);
+-
+-    Result := BuildSuccessResponse(RequestId,
+-        '{"moves_applied":' + IntToStr(Applied) + ','
+-        + '"failed":' + IntToStr(Failed) + '}');
+ End;
+ 
+ {..............................................................................}
+diff --git a/scripts/altium/StatusForm.pas b/scripts/altium/StatusForm.pas
+index 020cc1c..c4b3a21 100644
+--- a/scripts/altium/StatusForm.pas
++++ b/scripts/altium/StatusForm.pas
+@@ -2915,9 +2915,52 @@ Begin
+         + IntToStr(OWNER_IDLE_MS Div 60000) + ' minutes.');
+ End;
+ 
++Function ManagedRead(Command : String) : Boolean;
++Begin
++    Result := (Command = 'application.get_unit_stamps')
++        Or (Command = 'application.ping')
++        Or (Command = 'library.get_footprint_primitives')
++        Or (Command = 'library.get_pad_geometry')
++        Or (Command = 'pcb.find_dominant_rule')
++        Or (Command = 'pcb.get_board_outline')
++        Or (Command = 'pcb.get_clearance_violations')
++        Or (Command = 'pcb.get_component_pads')
++        Or (Command = 'pcb.get_components')
++        Or (Command = 'pcb.get_design_rules')
++        Or (Command = 'pcb.get_layer_stackup')
++        Or (Command = 'pcb.get_layout_model')
++        Or (Command = 'pcb.get_net_classes')
++        Or (Command = 'pcb.get_trace_lengths')
++        Or (Command = 'pcb.get_xsignals')
++        Or (Command = 'project.get_bom')
++        Or (Command = 'project.get_documents')
++        Or (Command = 'project.get_variants');
++End;
++
++Function PlacementDryRun(Command, Params : String) : Boolean;
++Begin
++    Result := (Command = 'pcb.batch_move_components')
++        And (ExtractJsonValue(Params, 'dry_run') = 'true')
++        And (ExtractJsonValue(Params, 'bulk_count') = '');
++End;
++
+ Function SettingRefusal(Command : String; Params : String; RequestId : String) : String;
+ Begin
+     Result := '';
++    If Command = 'pcb.batch_move_components' Then
++    Begin
++        If ExtractJsonValue(Params, 'bulk_count') <> '' Then
++        Begin
++            Result := BuildErrorResponse(RequestId, 'PLACEMENT_PACKET', 'Use a single placement batch');
++            Exit;
++        End;
++        If PlacementDryRun(Command, Params) Then Exit;
++    End
++    Else If Not ManagedRead(Command) Then
++    Begin
++        Result := BuildErrorResponse(RequestId, 'READ_ONLY', 'Command is outside the managed Altium profile');
++        Exit;
++    End;
+     If (EditsMode = 'readonly') And Not CommandIsReadOnly(Command) Then
+         Result := BuildErrorResponse(RequestId, 'READ_ONLY',
+             Command + ' is refused: edits are set to read-only on the '
+@@ -3320,12 +3363,14 @@ Begin
+       them and this is the one place every command passes through.
+       Taken AFTER the session's own document is put back, so the note
+       below reports only what the handler itself moved. }
+-    SessionNote := SessionFocus(ExtractJsonValue(RequestContent, 'session_doc_path'));
++    SessionNote := '';
++    If ManagedRead(Command) Then
++        SessionNote := SessionFocus(ExtractJsonValue(RequestContent, 'session_doc_path'));
+     FocusBefore := CurrentFocusedDocPath(0);
+     { What a write would act on: a path the command names, else the
+       document in front once the session's own is back. }
+     Actor := LowerCase(ExtractJsonValue(RequestContent, 'actor'));
+-    Writes := ExtractJsonValue(RequestContent, 'writes') = '1';
++    Writes := (ExtractJsonValue(RequestContent, 'writes') = '1') And Not PlacementDryRun(Command, Params);
+     OwnTarget := CommandTarget(Params, FocusBefore);
+     ResetNextStep(0);
+     { Which documents the command names are loaded before it runs. }
+@@ -3336,7 +3381,7 @@ Begin
+     { front inside its project, or the command refused before it runs.      }
+     EnsureOut := '';
+     Try
+-        EnsureOut := EnsureTarget(Command, Params, RequestId);
++        If ManagedRead(Command) Then EnsureOut := EnsureTarget(Command, Params, RequestId);
+     Except
+         EnsureOut := BuildErrorResponse(RequestId, 'TARGET_FAILED',
+             'Checking the target raised an error. Nothing was run.');
+@@ -3425,7 +3470,8 @@ Begin
+           On the exception path too, deliberately: a handler that threw part
+           way through may well have written something first, and that is
+           exactly when a cached netlist is worth least. }
+-        If Not CommandIsReadOnly(Command) Then InvalidateCompileCache(0);
++        If Not PlacementDryRun(Command, Params) Then
++            If Not CommandIsReadOnly(Command) Then InvalidateCompileCache(0);
+         If Not CommandOnlyLooks(Command) Then CommandSerial := CommandSerial + 1;
+ 
+         If ResponseContent = '' Then
+diff --git a/scripts/altium/Utils.pas b/scripts/altium/Utils.pas
+index 5b85a10..ab849ac 100644
+--- a/scripts/altium/Utils.pas
++++ b/scripts/altium/Utils.pas
+@@ -1243,44 +1243,13 @@ Begin
+     End;
+ End;
+ 
+-Function StrToFloatDef(S : String; Default : Double) : Double;
++{ Read a validated JSON float in the current locale. Conversion faults
++  propagate to the caller. The shared decimal separator stays unchanged. }
++Function JsonParseFloat(S : String) : Double;
+ Var
+     Sep, Ch, Work : String;
+     I : Integer;
+ Begin
+-    { Locale-agnostic float parsing. JSON always uses '.' as the decimal      }
+-    { separator regardless of the user's Windows regional settings, but Delphi}
+-    { StrToFloat respects the global DecimalSeparator, so on a system with    }
+-    { comma-as-decimal (much of Europe) parsing "90.0" silently fails and     }
+-    { the default value comes back instead. The string is reshaped into the   }
+-    { form THIS locale parses and the global is never touched; forcing the    }
+-    { separator and restoring it was the earlier approach and is now          }
+-    { forbidden by test_the_wrappers_do_not_mutate_the_global_separator.      }
+-    If (S = '') Or (S = 'null') Then
+-    Begin
+-        Result := Default;
+-        Exit;
+-    End;
+-    { PRE-CHECKED, not merely guarded. The Try/Except below cannot save
+-      the session: the script IDE breaks on the exception before the
+-      handler runs, so a value like 'abc' halts on the StrToFloat line
+-      behind an EConvertError dialog and the polling loop stops with it.
+-      StrToIntDef has carried this pre-check for the same reason. }
+-    If Not IsFloatStr(S) Then
+-    Begin
+-        Result := Default;
+-        Exit;
+-    End;
+-
+-    { IsFloatStr above guarantees S is in dot form, so the conversion is
+-      done by putting it into the form THIS locale parses rather than by
+-      forcing the locale to match the string. Same reasoning as the emit
+-      side: no global is touched, so there is no window.
+-
+-      The Try/Except is kept as a backstop and should now be unreachable:
+-      a pre-validated, locale-formed string does not raise EConvertError.
+-      It is deliberately not relied on, because the script engine surfaces
+-      an RTL conversion error as a modal before the handler runs. }
+     Sep := DecimalSeparator;
+     Work := S;
+     If Sep <> '.' Then
+@@ -1294,8 +1263,20 @@ Begin
+         End;
+     End;
+ 
++    Result := StrToFloat(Work);
++End;
++
++Function StrToFloatDef(S : String; Default : Double) : Double;
++Begin
++    { Validate the dot-form value before converting it. The script IDE may
++      interrupt on a conversion exception before the handler catches it. }
++    If Not IsFloatStr(S) Then
++    Begin
++        Result := Default;
++        Exit;
++    End;
+     Try
+-        Result := StrToFloat(Work);
++        Result := JsonParseFloat(S);
+     Except
+         Result := Default;
+     End;
+diff --git a/scripts/gen_tool_reference.py b/scripts/gen_tool_reference.py
+index 656e8df..0ff0753 100644
+--- a/scripts/gen_tool_reference.py
++++ b/scripts/gen_tool_reference.py
+@@ -120,7 +120,19 @@ def build_reference() -> str:
+         "# Tool reference",
+         "",
+         "_Auto-generated by `scripts/gen_tool_reference.py` from the live "
+-        "tool surface + `tools/metadata.py`. Do not edit by hand._",
++        "tool registry + `tools/metadata.py`. Do not edit by hand._",
++        "",
++        "## Controlled Placement",
++        "",
++        "The managed Altium profile limits the catalogue below to 16 approved "
++        "read operations and `pcb_move_components`. See [Managed Altium modes](CONFIG.md#managed-altium-modes).",
++        "",
++        "`pcb_get_components` includes the Altium `locked` flag. For `pcb_move_components`, "
++        "supply the absolute path of the focused PCB, `units` (`mil` or `mm`), and `moves` "
++        "with 1 to 64 unique designators. Each item requires at least one of `x`, `y` and `rotation`. "
++        "Explicit rotation accepts 0, 90, 180 and 270 degrees. Omit it to preserve the component angle. "
++        "`dry_run` defaults to true. Real movement needs a matching local permit and panel permission. "
++        "The operation reports before, target and actual positions, including rollback status after errors.",
+         "",
+         f"**{sum(1 for r in records if not r.get('hidden'))} tools "
+         f"advertised** across {len(by_cat)} categories, and "
+diff --git a/src/eda_agent/__init__.py b/src/eda_agent/__init__.py
+index d229d73..9dd6c55 100644
+--- a/src/eda_agent/__init__.py
++++ b/src/eda_agent/__init__.py
+@@ -2,4 +2,4 @@
+ # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
+ """EDA Agent - MCP server bridging Altium Designer to MCP clients."""
+ 
+-__version__ = "0.8.6"
++__version__ = "0.8.6+arina.1"
+diff --git a/src/eda_agent/bridge/altium_bridge.py b/src/eda_agent/bridge/altium_bridge.py
+index 9c0730a..5ee578e 100644
+--- a/src/eda_agent/bridge/altium_bridge.py
++++ b/src/eda_agent/bridge/altium_bridge.py
+@@ -59,7 +59,7 @@ from .recovery import (
+     CORRUPT_RESPONSE,
+ )
+ 
+-from ..safety import refuse_command
++from ..safety import refuse_command, refuse_managed_command
+ 
+ logger = logging.getLogger("eda_agent.bridge")
+ 
+@@ -1028,6 +1028,7 @@ class AltiumBridge:
+     KEEPALIVE_INTERVAL = 30  # seconds
+     KEEPALIVE_SLOW_INTERVAL = 120  # seconds, while Altium does not answer
+     DETACH_HINT_AFTER = 600  # seconds
++    _refuse_command = staticmethod(refuse_command)
+ 
+     def __init__(self):
+         self.config = get_config()
+@@ -2204,7 +2205,7 @@ class AltiumBridge:
+         params: Optional[dict[str, Any]] = None,
+         timeout: Optional[float] = None,
+     ) -> Any:
+-        refusal = refuse_command(command, params)
++        refusal = self._refuse_command(command, params)
+         if refusal is not None:
+             return {"success": False, "error": {
+                 "code": "REFUSED_BY_POLICY", "message": refusal}}
+@@ -2236,7 +2237,7 @@ class AltiumBridge:
+         # goes to Altium in one bulk request. See bridge/bulk.py.
+         from . import bulk
+         collector = bulk.current()
+-        if collector is not None and refuse_command(command, params) is None:
++        if collector is not None and self._refuse_command(command, params) is None:
+             return await collector.submit(command, params or {}, timeout)
+         try:
+             return await self.send_command_direct(command, params, timeout)
+@@ -2360,7 +2361,7 @@ class AltiumBridge:
+         timeout: Optional[float] = None,
+     ) -> Any:
+         """Send one request now, collector or not."""
+-        refusal = refuse_command(command, params)
++        refusal = self._refuse_command(command, params)
+         if refusal is not None:
+             return {"success": False, "error": {
+                 "code": "REFUSED_BY_POLICY", "message": refusal}}
+@@ -2422,6 +2423,7 @@ def get_bridge() -> AltiumBridge:
+     global _bridge
+     if _bridge is None:
+         _bridge = AltiumBridge()
++        _bridge._refuse_command = refuse_managed_command
+     return _bridge
+ 
+ 
+diff --git a/src/eda_agent/placement/controlled.py b/src/eda_agent/placement/controlled.py
+new file mode 100644
+index 0000000..b0e62e9
+--- /dev/null
++++ b/src/eda_agent/placement/controlled.py
+@@ -0,0 +1,129 @@
++# SPDX-License-Identifier: Apache-2.0
++# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
++"""Altium placement IPC allowlist and validated batch arguments."""
++
++from decimal import Decimal
++import json
++import math
++import ntpath
++from pathlib import Path, PureWindowsPath
++
++
++MOVE_COMMAND = "pcb.batch_move_components"
++PERMIT_FILE = "placement-permit.json"
++PROFILE_TOOLS = (
++    "app_ping", "proj_list_documents", "proj_get_bom", "pcb_get_board_outline",
++    "pcb_get_components", "pcb_get_component_pads", "pcb_get_copper", "pcb_get_layer_stackup",
++    "pcb_get_net_classes", "pcb_get_design_rules", "pcb_find_dominant_rule",
++    "pcb_get_clearance_violations", "pcb_get_trace_lengths", "pcb_get_xsignals",
++    "lib_get_footprint_primitives", "lib_get_pad_geometry", "pcb_move_components",
++)
++BRIDGE_READS = frozenset({
++    "application.ping", "application.get_unit_stamps",
++    "project.get_documents", "project.get_bom", "project.get_variants",
++    "pcb.get_board_outline", "pcb.get_components", "pcb.get_component_pads",
++    "pcb.get_layout_model", "pcb.get_layer_stackup", "pcb.get_net_classes",
++    "pcb.get_design_rules", "pcb.find_dominant_rule", "pcb.get_clearance_violations",
++    "pcb.get_trace_lengths", "pcb.get_xsignals",
++    "library.get_footprint_primitives", "library.get_pad_geometry",
++})
++
++
++def valid_board_path(value):
++    if not isinstance(value, str) or any(ord(char) < 32 for char in value):
++        return False
++    path = PureWindowsPath(value)
++    return path.is_absolute() and path.suffix.lower() == ".pcbdoc" and ".." not in path.parts
++
++
++def valid_designator(value):
++    return (isinstance(value, str) and bool(value) and value == value.strip()
++            and not any(char in ",|" or ord(char) < 32 for char in value))
++
++
++def load_permit(workspace=None):
++    """Load operator-owned placement scope. Missing or invalid scope denies writes."""
++    if workspace is None:
++        from ..config import get_config
++        workspace = get_config().workspace_dir
++    try:
++        doc = json.loads((Path(workspace) / PERMIT_FILE).read_text(encoding="utf-8-sig"))
++    except (OSError, ValueError):
++        return None
++    if not isinstance(doc, dict) or set(doc) != {"board_path", "designators"}:
++        return None
++    board, raw = doc["board_path"], doc["designators"]
++    if not valid_board_path(board) or not isinstance(raw, str):
++        return None
++    names = raw.split("|")
++    if len(names) > 64 or not all(valid_designator(name) for name in names):
++        return None
++    keys = frozenset(name.upper() for name in names)
++    if len(keys) != len(names):
++        return None
++    return ntpath.normcase(board), keys
++
++
++def allow_move(params, permit):
++    """The placement command requires a single validated batch."""
++    if not isinstance(params, dict) or "bulk_count" in params:
++        return False
++    if params.get("dry_run") is True:
++        return True
++    board, moves = params.get("board_path"), params.get("moves")
++    if (permit is None or params.get("dry_run") is not False
++            or not valid_board_path(board) or not isinstance(moves, str)
++            or ntpath.normcase(board) != permit[0]):
++        return False
++    entries = moves.split("|")
++    names = [entry.split(",", 1)[0].upper() for entry in entries]
++    return (0 < len(entries) <= 64
++            and all(entry.count(",") == 3 for entry in entries)
++            and len(set(names)) == len(entries) and set(names) <= permit[1])
++
++
++def encode_coord(value, name, scale, limit):
++    if (type(value) not in (int, float) or (type(value) is float and not math.isfinite(value))
++            or abs(value) > limit):
++        raise ValueError(f"{name} must be a finite number in range")
++    return str(int(round(Decimal(str(value)) * scale)))
++
++
++def encode_rotation(value):
++    if type(value) not in (int, float) or value not in (0, 90, 180, 270):
++        raise ValueError("rotation must be 0, 90, 180 or 270 degrees")
++    return str(int(value))
++
++
++def move_parameters(board_path, moves, units, dry_run):
++    if not valid_board_path(board_path):
++        raise ValueError("board_path must be the full absolute path of the active .PcbDoc")
++    path = PureWindowsPath(board_path)
++    if units not in ("mil", "mm") or type(dry_run) is not bool:
++        raise ValueError("Specify units as mil or mm and a boolean dry_run")
++    if not 1 <= len(moves) <= 64:
++        raise ValueError("A request must contain 1 to 64 components")
++    scale = Decimal(10_000) if units == "mil" else Decimal(10_000_000) / Decimal("25.4")
++    coord_limit = Decimal(1_000_000_000) / scale
++    operations = []
++    seen = set()
++    for item in moves:
++        if not isinstance(item, dict) or item.keys() - {"designator", "x", "y", "rotation"}:
++            raise ValueError("Move entries accept only designator, x, y, rotation")
++        designator = item.get("designator")
++        if not valid_designator(designator):
++            raise ValueError("Each move requires a nonempty designator without separator characters")
++        key = designator.casefold()
++        if key in seen:
++            raise ValueError(f"Duplicate designator {designator}")
++        seen.add(key)
++        if not item.keys() & {"x", "y", "rotation"}:
++            raise ValueError(f"{designator} must specify x, y or rotation")
++        fields = [designator]
++        for field in ("x", "y"):
++            fields.append(encode_coord(item[field], field, scale, coord_limit) if field in item else "")
++        fields.append(encode_rotation(item["rotation"]) if "rotation" in item else "")
++        operations.append(",".join(fields))
++    params = {"board_path": str(path), "moves": "|".join(operations),
++              "units": units, "dry_run": dry_run}
++    return params
+diff --git a/src/eda_agent/safety.py b/src/eda_agent/safety.py
+index 6920ec3..1439463 100644
+--- a/src/eda_agent/safety.py
++++ b/src/eda_agent/safety.py
+@@ -412,6 +412,21 @@ def refuse_command(command: str, params: dict | None = None) -> str | None:
+     return None
+ 
+ 
++def refuse_managed_command(command: str, params: dict | None = None) -> str | None:
++    """Apply the managed Altium surface and the existing user preference vetoes."""
++    from .placement.controlled import BRIDGE_READS, MOVE_COMMAND, allow_move, load_permit
++
++    if command == MOVE_COMMAND:
++        dry = isinstance(params, dict) and params.get("dry_run") is True
++        if not allow_move(params, None if dry else load_permit()):
++            return "The board and components must match the local placement permit."
++        if dry:
++            return None
++    elif command not in BRIDGE_READS:
++        return "The bridge command is outside the managed Altium profile."
++    return refuse_command(command, params)
++
++
+ 
+ 
+ # ---------------------------------------------------------------------------
+diff --git a/src/eda_agent/server.py b/src/eda_agent/server.py
+index 173adc1..37cad6b 100644
+--- a/src/eda_agent/server.py
++++ b/src/eda_agent/server.py
+@@ -144,7 +144,8 @@ if ACTIVE_BACKEND not in BACKENDS:
+ # at startup. EDA_AGENT_TOOLSET=minimal advertises only tool_catalog and
+ # tool_invoke while keeping every other tool reachable through them. The
+ # default stays "full" so existing installs are unaffected.
+-ACTIVE_TOOLSET = os.environ.get("EDA_AGENT_TOOLSET", DEFAULT_TOOLSET)
++MANAGED_ALTIUM = ACTIVE_BACKEND in ("altium", "both")
++ACTIVE_TOOLSET = DEFAULT_TOOLSET if MANAGED_ALTIUM else os.environ.get("EDA_AGENT_TOOLSET", DEFAULT_TOOLSET)
+ 
+ # WHY THERE ARE SERVER INSTRUCTIONS AT ALL.
+ #
+@@ -288,7 +289,13 @@ def build_server_instructions(
+     )
+ 
+ 
+-SERVER_INSTRUCTIONS = build_server_instructions(ACTIVE_TOOLSET, ACTIVE_BACKEND)
++SERVER_INSTRUCTIONS = (
++    "Use the listed Altium reads to inspect the project. Real pcb_move_components requires "
++    "an operator-approved scope, a matching local permit and the focused board. Check current "
++    "positions and Locked, validate with dry_run, and independently read back the result. "
++    "The operator decides when to save the document."
++    if MANAGED_ALTIUM else build_server_instructions(ACTIVE_TOOLSET, ACTIVE_BACKEND)
++)
+ 
+ 
+ def _starts_to_serve(argv: list[str], as_main: bool) -> bool:
+@@ -753,6 +760,13 @@ class _CompactFastMCP(FastMCP):
+     Only the text copy needs whitespace removed.
+     """
+ 
++    managed_altium = False
++    managed_with_kicad = False
++
++    def _managed_tool_allowed(self, name):
++        from .placement.controlled import PROFILE_TOOLS
++        return name in PROFILE_TOOLS or (self.managed_with_kicad and name.startswith("kicad_"))
++
+     async def run_stdio_async(self) -> None:
+         from io import TextIOWrapper
+ 
+@@ -780,7 +794,10 @@ class _CompactFastMCP(FastMCP):
+     # reads them waits; the handshake does not.
+     async def list_tools(self):
+         await _tools_ready()
+-        return await super().list_tools()
++        result = await super().list_tools()
++        if not self.managed_altium:
++            return result
++        return [tool for tool in result if self._managed_tool_allowed(tool.name)]
+ 
+     async def list_prompts(self):
+         await _tools_ready()
+@@ -804,13 +821,19 @@ class _CompactFastMCP(FastMCP):
+ 
+     async def call_tool(self, name, arguments):
+         await _tools_ready()
++        if self.managed_altium and not self._managed_tool_allowed(name):
++            raise ValueError("Tool is outside the managed Altium profile")
+         logger.info("Tool call: %s", name)
+         # Lengths are given and returned in the session's unit; the tools
+         # work in their own (lengths.py). Only the outermost call converts:
+         # tool_invoke and the family tools call others through here.
+         from . import lengths
+         target = None
+-        if lengths.inside():
++        if self.managed_altium and name == "pcb_move_components":
++            if (arguments or {}).keys() & {"target_document", "target_project", "length_units", "items"}:
++                raise ValueError("Use board_path, units and moves for pcb_move_components")
++            plan = None
++        elif lengths.inside():
+             plan = None
+         else:
+             # A document named beside the arguments is put in front first.
+@@ -871,6 +894,8 @@ mcp = _CompactFastMCP(
+     f"eda-agent-{ACTIVE_BACKEND.strip().lower() or DEFAULT_BACKEND}",
+     instructions=SERVER_INSTRUCTIONS,
+ )
++mcp.managed_altium = MANAGED_ALTIUM
++mcp.managed_with_kicad = ACTIVE_BACKEND == "both"
+ # Reported as eda-agent's version, as the early answer reports it.
+ from . import __version__ as _VERSION  # noqa: E402
+ mcp._mcp_server.version = _VERSION
+@@ -1564,7 +1589,7 @@ def main() -> int:
+     requested = getattr(args, "backend", None)
+     requested_toolset = getattr(args, "toolset", None)
+     needs_backend = bool(requested) and requested != ACTIVE_BACKEND
+-    needs_toolset = (bool(requested_toolset)
++    needs_toolset = (not MANAGED_ALTIUM and bool(requested_toolset)
+                      and requested_toolset != ACTIVE_TOOLSET)
+     if ((needs_backend or needs_toolset)
+             and not os.environ.get("_EDA_AGENT_BACKEND_REEXEC")):
+diff --git a/src/eda_agent/tools/bulk.py b/src/eda_agent/tools/bulk.py
+index e95f424..51a4e6f 100644
+--- a/src/eda_agent/tools/bulk.py
++++ b/src/eda_agent/tools/bulk.py
+@@ -27,6 +27,7 @@ from pydantic import Field
+ NO_BULK_PREFIXES = ("app_", "tool_", "server_", "design_session_",
+                     "design_job_", "altium365_")
+ NO_BULK = frozenset({
++    "pcb_move_components",
+     "run_drc", "run_erc", "pcb_run_drc", "pcb_smart_drc", "proj_run_erc",
+     "proj_run_outjob", "proj_run_outjob_all", "proj_run_output",
+     "proj_generate_fab_package", "proj_open", "proj_close", "proj_save",
+diff --git a/src/eda_agent/tools/pcb.py b/src/eda_agent/tools/pcb.py
+index 8012e02..f8c42a9 100644
+--- a/src/eda_agent/tools/pcb.py
++++ b/src/eda_agent/tools/pcb.py
+@@ -3926,9 +3926,18 @@ def register_pcb_tools(mcp):
+         return reply
+ 
+     @mcp.tool()
+-    async def pcb_get_design_rules() -> dict[str, Any]:
++    async def pcb_get_design_rules(
++        details: bool = False, rule_name: str = "", board_path: str = "",
++    ) -> dict[str, Any]:
+         """Get all design rules from the active PCB.
+ 
++        With details=True, read one named rule on the specified active board.
++        Returns its scopes and the available Clearance, Routing Layers or
++        Board Outline matrix. Matrix lengths are raw internal coordinates.
++        Null entries indicate unavailable cells. In Clearance, Hole cells
++        are null and hole_clearance_status is "unsupported". Detail reads
++        require the active PCB's full absolute path. The default call lists rules.
++
+         Every rule kind. ``rule_kind`` is a raw enum ordinal that differs
+         between builds; read ``descriptor``, which names the kind and its
+         values. Clearance-family rules also carry ``gap_mm``; trust it
+@@ -3946,9 +3955,15 @@ def register_pcb_tools(mcp):
+             gap_mm for clearance, component, hole-to-hole and board
+             outline clearance rules) and "count".
+         """
+-        bridge = get_bridge()
+-        result = await bridge.send_command_async("pcb.get_design_rules", {})
+-        return result
++        if details:
++            if not rule_name.strip() or not board_path.strip():
++                return {"ok": False, "reason": "Detail reads require rule_name and board_path"}
++            return await get_bridge().send_command_async(
++                "pcb.get_design_rules",
++                {"details": True, "rule_name": rule_name.strip(),
++                 "board_path": board_path.strip()},
++            )
++        return await get_bridge().send_command_async("pcb.get_design_rules", {})
+ 
+     @mcp.tool()
+     async def pcb_drc_rules(action: str = "show", note: str = "") -> dict[str, Any]:
+@@ -4169,7 +4184,8 @@ def register_pcb_tools(mcp):
+ 
+         Returns:
+             Dictionary with "components" array (each with designator, x, y,
+-            rotation, layer, footprint, bbox, and bbox_no_name_comment: the
++            rotation, layer, footprint, locked (the Altium Locked flag), bbox,
++            and bbox_no_name_comment: the
+             box without the part's designator and comment) and "count", plus
+             `_datasheet_guidance` + `_datasheet_parts`.
+ 
+@@ -4217,72 +4233,25 @@ def register_pcb_tools(mcp):
+ 
+     @mcp.tool()
+     async def pcb_move_components(
+-        moves: list[dict[str, Any]],
++        board_path: str, moves: list[dict[str, Any]], units: str, dry_run: bool = True,
+     ) -> dict[str, Any]:
+-        """Move and/or rotate MANY PCB components in ONE IPC round-trip.
++        """Validate or move existing components on the active PCB.
+ 
+-        One Altium transaction for the whole list.
+-
+-        Args:
+-            moves: List of move dicts. Each dict supports:
+-                designator (required) , target component
+-                x        (optional)   , new X in the session's unit
+-                y        (optional)   , new Y in the session's unit
+-                rotation (optional)   , new rotation in degrees
+-
+-            Example:
+-                [
+-                  {"designator": "U1", "x": 5000, "y": 5000, "rotation": 0},
+-                  {"designator": "R1", "x": 5200, "y": 4800},
+-                  {"designator": "C1", "rotation": 90},
+-                ]
+-
+-        Returns:
+-            Dictionary with per-designator results and a count.
++        Specify mil or mm for X/Y. An explicit rotation must be 0, 90,
++        180 or 270 degrees. Omit rotation to preserve the existing angle.
++        Each entry requires a designator and at least one of x, y, rotation.
++        The whole request is validated before an edit. dry_run defaults to
++        true. Writes require a local permit for the board and designators.
+         """
+-        # Pack each move as comma-separated fields: designator,x,y,rotation
+-        # (empty field = leave that property unchanged). Moves joined by '|'.
+-        # This format is unambiguous and matches PCB_PlaceTracks.
+-        ops: list[str] = []
+-        for m in moves:
+-            desig = str(m.get("designator", "")).strip()
+-            if not desig:
+-                continue
+-            # Moves are comma-packed then pipe-joined, and this MOVES
+-            # components: a designator carrying either delimiter would
+-            # re-shape into a different move whose fragment can match a
+-            # real part. Refuse rather than strip ('R|1' stripped is
+-            # 'R1', a real component).
+-            if "," in desig or "|" in desig:
+-                return {"ok": False, "reason":
+-                        f"designator {desig!r} contains ',' or '|', "
+-                        "which are the wire-format separators; a "
+-                        "fragment could move another component, so the "
+-                        "call is refused", "moves_applied": 0}
+-            x_str = (
+-                _mils(m["x"]) if "x" in m and m["x"] is not None else ""
+-            )
+-            y_str = (
+-                _mils(m["y"]) if "y" in m and m["y"] is not None else ""
+-            )
+-            rot_str = (
+-                str(m["rotation"])
+-                if "rotation" in m and m["rotation"] is not None
+-                else ""
+-            )
+-            if x_str == "" and y_str == "" and rot_str == "":
+-                continue
+-            ops.append(f"{desig},{x_str},{y_str},{rot_str}")
++        from ..placement.controlled import move_parameters
+ 
+-        if not ops:
+-            return {"error": "No valid moves provided", "moves_applied": 0}
+-
+-        bridge = get_bridge()
+-        result = await bridge.send_command_async(
+-            "pcb.batch_move_components",
+-            {"moves": "|".join(ops)},
++        try:
++            params = move_parameters(board_path, moves, units, dry_run)
++        except ValueError as exc:
++            return {"ok": False, "code": "INVALID_MOVE", "reason": str(exc)}
++        return await get_bridge().send_command_async(
++            "pcb.batch_move_components", params, timeout=90.0,
+         )
+-        return result
+ 
+     @mcp.tool()
+     async def pcb_place_ring(
+diff --git a/tests/altium_simulator.py b/tests/altium_simulator.py
+index 3bbb4f8..184d91f 100644
+--- a/tests/altium_simulator.py
++++ b/tests/altium_simulator.py
+@@ -17,6 +17,7 @@ The simulator mirrors the behavior of:
+ """
+ 
+ import json
++import ntpath
+ import os
+ import re
+ import string
+@@ -77,7 +78,8 @@ class MockPcbComponent:
+ 
+     def __init__(self, designator: str, x: int, y: int, rotation: float = 0.0,
+                  layer: str = "Top Layer", footprint: str = "", comment: str = "",
+-                 width: int = 100, height: int = 60, height_mils: int = 0):
++                 width: int = 100, height: int = 60, height_mils: int = 0,
++                 locked: bool = False):
+         self.designator = designator
+         self.x = x
+         self.y = y
+@@ -88,6 +90,7 @@ class MockPcbComponent:
+         self.width = width
+         self.height = height
+         self.height_mils = height_mils
++        self.locked = locked
+ 
+ 
+ class MockVia:
+@@ -2068,6 +2071,7 @@ class AltiumSimulator:
+                     '{"designator":"' + _escape_json_string(c.designator) + '",'
+                     '"comment":"' + _escape_json_string(c.comment) + '",'
+                     '"x":' + str(c.x) + ',"y":' + str(c.y) + ','
++                    '"locked":' + json.dumps(c.locked) + ','
+                     '"rotation":' + _num(c.rotation) + ','
+                     '"layer":"' + _escape_json_string(c.layer) + '",'
+                     '"footprint":"' + _escape_json_string(c.footprint) + '",'
+@@ -2330,30 +2334,7 @@ class AltiumSimulator:
+             return _build_success_response(rid, data)
+ 
+         elif action == "batch_move_components":
+-            moves = params.get("moves", "")
+-            if not moves:
+-                return _build_error_response(rid, "MISSING_PARAM",
+-                                             "moves parameter required")
+-            applied, failed = 0, 0
+-            for op in moves.split("|"):
+-                if not op:
+-                    continue
+-                fields = op.split(",")
+-                desig = fields[0].strip() if fields else ""
+-                comp = next((c for c in board.components
+-                             if c.designator == desig), None)
+-                if comp is None:
+-                    failed += 1
+-                    continue
+-                if len(fields) > 1 and fields[1] != "":
+-                    comp.x = int(float(fields[1]))
+-                if len(fields) > 2 and fields[2] != "":
+-                    comp.y = int(float(fields[2]))
+-                if len(fields) > 3 and fields[3] != "":
+-                    comp.rotation = float(fields[3])
+-                applied += 1
+-            data = '{"moves_applied":' + str(applied) + ',"failed":' + str(failed) + '}'
+-            return _build_success_response(rid, data)
++            return self._batch_placement(board, params, rid)
+ 
+         else:
+             return _build_error_response(
+@@ -2361,6 +2342,82 @@ class AltiumSimulator:
+             )
+ 
+ 
++    def _batch_placement(self, board: MockBoard, params: dict, rid: str) -> str:
++        """Model the IPC contract after authorization, with positions held in mils."""
++        path = params.get("board_path")
++        units = params.get("units")
++        dry = params.get("dry_run")
++        if not path or units not in ("mil", "mm") or type(dry) is not bool:
++            return _build_error_response(rid, "INVALID_MOVE", "Explicit path, units and dry_run required")
++        active = ntpath.join(r"C:\Lab", board.name)
++        if ntpath.normcase(path) != ntpath.normcase(active):
++            return _build_error_response(rid, "BOARD_MISMATCH", "The requested PCB must be the active document")
++
++        scale = 1 if units == "mil" else 0.0254
++        selections = {}
++        for comp in board.components:
++            selections.setdefault(comp.designator.upper(), []).append(comp)
++        tokens = [entry.split(",") for entry in params.get("moves", "").split("|")]
++        plan = []
++        seen = set()
++        reason = "" if 1 <= len(tokens) <= 64 else "Invalid number of moves"
++
++        def state(x, y, angle):
++            return {"x": x * scale, "y": y * scale, "rotation": angle}
++
++        for fields in tokens:
++            if reason:
++                break
++            name = fields[0].upper()
++            matches = selections.get(name, [])
++            if len(fields) != 4 or not any(fields[1:]) or name in seen:
++                reason = f"Invalid move entry: {name}"
++            elif len(matches) != 1:
++                reason = f"Component missing or ambiguous: {name}"
++            elif matches[0].locked:
++                reason = f"Component is Locked: {name}"
++            else:
++                comp = matches[0]
++                _, x, y, rotation = fields
++                try:
++                    if any(value and (not re.fullmatch(r"-?[0-9]+", value)
++                                      or abs(int(value)) > 1_000_000_000) for value in (x, y)):
++                        raise ValueError("Invalid coordinate")
++                    if rotation and rotation not in ("0", "90", "180", "270"):
++                        raise ValueError("Invalid rotation")
++                    target = (int(x) / 10_000 if x else comp.x,
++                              int(y) / 10_000 if y else comp.y,
++                              int(rotation) if rotation else comp.rotation)
++                    plan.append((comp, target))
++                    seen.add(name)
++                except ValueError as exc:
++                    reason = f"{exc}: {name}"
++
++        data = {"ok": not reason, "board_path": path, "units": units,
++                "rotation_units": "degrees", "dry_run": dry, "moves_applied": 0,
++                "rollback": "not_needed", "reason": reason, "components": []}
++        if reason:
++            data["code"] = "VALIDATION_FAILED"
++            for fields in tokens[:64]:
++                matches = selections.get(fields[0].upper(), [])
++                before = state(matches[0].x, matches[0].y, matches[0].rotation) if len(matches) == 1 else None
++                data["components"].append({"designator": fields[0], "status": "validation_rejected",
++                                           "before": before, "after": before})
++        else:
++            data["refresh_ok"] = True
++            for comp, target in plan:
++                before = state(comp.x, comp.y, comp.rotation)
++                changed = (comp.x, comp.y, comp.rotation) != target
++                if changed and not dry:
++                    comp.x, comp.y, comp.rotation = target
++                    data["moves_applied"] += 1
++                status = "validated" if dry else ("moved" if changed else "unchanged")
++                data["components"].append({"designator": comp.designator, "status": status,
++                                           "before": before, "target": state(*target),
++                                           "after": state(comp.x, comp.y, comp.rotation)})
++        return _build_success_response(rid, json.dumps(data))
++
++
+     # ------------------------------------------------------------------
+     # Audit commands (SHAPE mirrors only -- canned {checked, violations,
+     # items}; the real detection logic lives in Audit.pas and is NOT
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 3d5be29..667c5a6 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -320,6 +320,17 @@ def _restore_active_backend():
+         backends._REGISTERED = previous
+ 
+ 
++@pytest.fixture
++def offline_altium_catalogue(_restore_active_backend):
++    """Independent catalogue for unit tests with mocked EDA dependencies."""
++    from eda_agent.server import _CompactFastMCP
++    from eda_agent.tools import register_backend
++
++    catalogue = _CompactFastMCP("offline-altium-catalogue")
++    register_backend(catalogue, "altium", "full")
++    return catalogue
++
++
+ @pytest.fixture
+ def workspace_dir():
+     """Create a temporary workspace directory for IPC tests."""
+diff --git a/tests/cross_validate_pascal.pas b/tests/cross_validate_pascal.pas
+index 1d99c1c..e6df158 100644
+--- a/tests/cross_validate_pascal.pas
++++ b/tests/cross_validate_pascal.pas
+@@ -172,44 +172,11 @@ Begin
+     End;
+ End;
+ 
+-Function StrToFloatDef(S : String; Default : Double) : Double;
++Function JsonParseFloat(S : String) : Double;
+ Var
+     Sep, Ch, Work : String;
+     I : Integer;
+ Begin
+-    { Locale-agnostic float parsing. JSON always uses '.' as the decimal      }
+-    { separator regardless of the user's Windows regional settings, but Delphi}
+-    { StrToFloat respects the global DecimalSeparator, so on a system with    }
+-    { comma-as-decimal (much of Europe) parsing "90.0" silently fails and     }
+-    { the default value comes back instead. The string is reshaped into the   }
+-    { form THIS locale parses and the global is never touched; forcing the    }
+-    { separator and restoring it was the earlier approach and is now          }
+-    { forbidden by test_the_wrappers_do_not_mutate_the_global_separator.      }
+-    If (S = '') Or (S = 'null') Then
+-    Begin
+-        Result := Default;
+-        Exit;
+-    End;
+-    { PRE-CHECKED, not merely guarded. The Try/Except below cannot save
+-      the session: the script IDE breaks on the exception before the
+-      handler runs, so a value like 'abc' halts on the StrToFloat line
+-      behind an EConvertError dialog and the polling loop stops with it.
+-      StrToIntDef has carried this pre-check for the same reason. }
+-    If Not IsFloatStr(S) Then
+-    Begin
+-        Result := Default;
+-        Exit;
+-    End;
+-
+-    { IsFloatStr above guarantees S is in dot form, so the conversion is
+-      done by putting it into the form THIS locale parses rather than by
+-      forcing the locale to match the string. Same reasoning as the emit
+-      side: no global is touched, so there is no window.
+-
+-      The Try/Except is kept as a backstop and should now be unreachable:
+-      a pre-validated, locale-formed string does not raise EConvertError.
+-      It is deliberately not relied on, because the script engine surfaces
+-      an RTL conversion error as a modal before the handler runs. }
+     Sep := DecimalSeparator;
+     Work := S;
+     If Sep <> '.' Then
+@@ -223,8 +190,20 @@ Begin
+         End;
+     End;
+ 
++    Result := StrToFloat(Work);
++End;
++
++Function StrToFloatDef(S : String; Default : Double) : Double;
++Begin
++    { Validate the dot-form value before converting it. The script IDE may
++      interrupt on a conversion exception before the handler catches it. }
++    If Not IsFloatStr(S) Then
++    Begin
++        Result := Default;
++        Exit;
++    End;
+     Try
+-        Result := StrToFloat(Work);
++        Result := JsonParseFloat(S);
+     Except
+         Result := Default;
+     End;
+diff --git a/tests/test_a_flag_restart_keeps_the_client_connection.py b/tests/test_a_flag_restart_keeps_the_client_connection.py
+index 1d8c73c..1ad4449 100644
+--- a/tests/test_a_flag_restart_keeps_the_client_connection.py
++++ b/tests/test_a_flag_restart_keeps_the_client_connection.py
+@@ -25,6 +25,7 @@ def _other_toolset() -> str:
+ 
+ @pytest.fixture
+ def flag(monkeypatch):
++    monkeypatch.setattr(server, "MANAGED_ALTIUM", False)
+     monkeypatch.delenv("_EDA_AGENT_BACKEND_REEXEC", raising=False)
+     monkeypatch.setenv("EDA_AGENT_TOOLSET", server.ACTIVE_TOOLSET)
+     monkeypatch.setattr(server, "serve_mcp", lambda **k: pytest.fail("served without the restart"))
+diff --git a/tests/test_bridge_calls_and_batch_edits.py b/tests/test_bridge_calls_and_batch_edits.py
+index 93d8ef8..ee6421e 100644
+--- a/tests/test_bridge_calls_and_batch_edits.py
++++ b/tests/test_bridge_calls_and_batch_edits.py
+@@ -44,13 +44,14 @@ def test_a_layer_already_in_the_stack_is_refused_before_any_edit():
+ 
+ def test_a_batch_move_is_one_edit_round_with_each_part_modified_inside_it():
+     body = strip_comments(_fn("PCB.pas", "PCB_BatchMoveComponents"))
+-    assert body.count("PcbBeginEdit(0)") == 1 and body.count("PcbEndEdit(0)") == 1
+-    # The round opens before the loop over the parts and closes after it.
+-    assert body.index("PcbBeginEdit(0)") < body.index("While Length(Remaining) > 0 Do")
+-    assert body.index("PcbEndEdit(0)") > body.index("Applied := Applied + 1;")
+-    assert body.count("PCBM_BeginModify") == 1 and body.count("PCBM_EndModify") == 1
++    write, rollback = body.split("If (Failure <> '') And (Attempted >= 0) Then", 1)
++    for edit in (write, rollback):
++        assert edit.count("PcbBeginEdit(0)") == edit.count("PcbEndEdit(0)") == 1
++        assert edit.index("PcbBeginEdit(0)") < edit.index("PlacementSet(") < edit.index("PcbEndEdit(0)")
++    modify = strip_comments(_fn("PCB.pas", "PlacementSet"))
++    assert modify.count("PCBM_BeginModify") == modify.count("PCBM_EndModify") == 1
+     # A board-wide registration after a bulk edit stopped the script engine.
+-    assert "PCBM_BoardRegisteration" not in body
++    assert "PCBM_BoardRegisteration" not in body + modify
+ 
+ 
+ def test_an_ieee_symbol_resolves_and_reads_only_through_its_own_interface():
+diff --git a/tests/test_component_moves_carry_their_pads.py b/tests/test_component_moves_carry_their_pads.py
+index f8ddd17..26b766a 100644
+--- a/tests/test_component_moves_carry_their_pads.py
++++ b/tests/test_component_moves_carry_their_pads.py
+@@ -64,6 +64,9 @@ def test_the_movers_this_was_reported_against_use_a_move(functions):
+     assert seen == wanted, f"missing handlers: {sorted(wanted - seen)}"
+     for name, body in functions:
+         if name in wanted:
++            if name == "PCB_BatchMoveComponents":
++                assert "PlacementSet(" in body
++                body = dict(functions)["PlacementSet"]
+             assert "MoveByXY" in body, (
+                 f"{name} no longer moves the component, so its pads stay "
+                 f"behind and the pour clears the wrong copper")
+diff --git a/tests/test_controlled_placement.py b/tests/test_controlled_placement.py
+new file mode 100644
+index 0000000..76a291a
+--- /dev/null
++++ b/tests/test_controlled_placement.py
+@@ -0,0 +1,130 @@
++# SPDX-License-Identifier: Apache-2.0
++# Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
++"""Regression coverage for the managed Altium placement profile."""
++import asyncio
++import json
++from pathlib import Path
++from unittest.mock import AsyncMock, patch
++
++import pytest
++from mcp.server.fastmcp import FastMCP
++
++from eda_agent import safety
++from eda_agent.placement import controlled
++from eda_agent.tools import pcb
++
++ROOT = Path(__file__).resolve().parents[1]
++BOARD = r"C:\Lab\Placement.PcbDoc"
++MOVES = [{"designator": "C75", "x": 25.4, "y": -2.54, "rotation": 90}]
++MOVE = controlled.MOVE_COMMAND
++
++
++@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
++def test_explicit_quarter_turn_and_units(rotation):
++    move = [{**MOVES[0], "rotation": rotation}]
++    for units, prefix in [("mil", "254000,-25400"), ("mm", "10000000,-1000000")]:
++        result = controlled.move_parameters(BOARD, move, units, True)
++        assert result["moves"] == f"C75,{prefix},{rotation}"
++
++
++@pytest.mark.parametrize("rotation", [0.000002, 45, 360, -90, "90", False, float("inf")])
++def test_invalid_angle_rejects_full_batch(rotation):
++    with pytest.raises(ValueError, match="rotation"):
++        controlled.move_parameters(BOARD, [*MOVES, {"designator": "C76", "rotation": rotation}],
++                                   "mm", False)
++
++
++def test_omitting_rotation_and_coordinate_limits():
++    assert controlled.move_parameters(BOARD, [{"designator": "C75", "x": 0}], "mil", True)["moves"] == "C75,0,,"
++    for value in (True, float("nan"), 100001):
++        with pytest.raises(ValueError, match="finite number"):
++            controlled.move_parameters(BOARD, [{"designator": "C75", "x": value}], "mil", True)
++    for path in ("Placement.PcbDoc", r"C:\Lab\..\Placement.PcbDoc", r"C:\Lab\Placement.SchDoc"):
++        with pytest.raises(ValueError, match="board_path"):
++            controlled.move_parameters(path, MOVES, "mil", True)
++    with pytest.raises(ValueError, match="Duplicate designator"):
++        controlled.move_parameters(BOARD, [*MOVES, {"designator": "c75", "x": 0}], "mil", True)
++
++
++def test_permit_and_gates(tmp_path, monkeypatch):
++    file = tmp_path / controlled.PERMIT_FILE
++    load = controlled.load_permit
++    monkeypatch.setattr(controlled, "load_permit", lambda: load(tmp_path))
++    monkeypatch.delenv(safety.READONLY_ENV, raising=False)
++    monkeypatch.setattr(safety, "_panel_read_only", lambda: False)
++    real = controlled.move_parameters(BOARD, MOVES, "mil", False)
++    dry = {**real, "dry_run": True}
++    assert safety.refuse_managed_command(MOVE, real)
++    assert safety.refuse_managed_command(MOVE, dry) is None
++    file.write_text(json.dumps({"board_path": BOARD, "designators": "C75|C76"}))
++    assert safety.refuse_managed_command(MOVE, real) is None
++    assert safety.refuse_managed_command(MOVE, {**real, "board_path": r"C:\Lab\Other.PcbDoc"})
++    assert safety.refuse_managed_command(MOVE, {**real, "moves": "U1,0,,"})
++    assert safety.refuse_managed_command(MOVE, {**dry, "bulk_count": 1})
++    monkeypatch.setenv(safety.READONLY_ENV, "1")
++    assert safety.refuse_managed_command(MOVE, real)
++    assert safety.refuse_managed_command(MOVE, dry) is None
++    monkeypatch.delenv(safety.READONLY_ENV)
++    monkeypatch.setattr(safety, "_panel_read_only", lambda: True)
++    assert safety.refuse_managed_command(MOVE, real)
++    assert safety.refuse_managed_command(MOVE, dry) is None
++    assert safety.refuse_managed_command("pcb.place_tracks", {})
++    assert safety.refuse_managed_command("application.save", {})
++    assert safety.refuse_managed_command("project.get_nets", {})
++    for cmd in controlled.BRIDGE_READS:
++        assert safety.refuse_managed_command(cmd, {}) is None
++    file.write_text('{"board_path":"bad","designators":"C75"}')
++    assert load(tmp_path) is None
++
++
++def test_mcp_registration_and_failed_validation_never_send():
++    mcp = FastMCP("placement-unit-test")
++    pcb.register_pcb_tools(mcp)
++    schemas = {tool.name: tool.inputSchema for tool in asyncio.run(mcp.list_tools())}
++    assert set(schemas["pcb_move_components"]["required"]) == {"board_path", "units", "moves"}
++    assert schemas["pcb_move_components"]["properties"]["dry_run"]["default"] is True
++    assert schemas["pcb_get_components"]["properties"]["body_heights"]["default"] == "max"
++    fake = AsyncMock()
++    fake.send_command_async.return_value = {"dry_run": True}
++    with patch.object(pcb, "get_bridge", return_value=fake):
++        asyncio.run(mcp.call_tool("pcb_move_components",
++                                  {"board_path": BOARD, "moves": MOVES, "units": "mm"}))
++        assert fake.send_command_async.await_args.args[0] == MOVE
++        assert fake.send_command_async.await_args.args[1]["dry_run"] is True
++        fake.reset_mock()
++        asyncio.run(mcp.call_tool("pcb_move_components", {"board_path": BOARD, "units": "mm",
++                       "moves": [*MOVES, {"designator": "C76", "rotation": 45}], "dry_run": False}))
++        fake.send_command_async.assert_not_awaited()
++
++
++def test_surface_exposes_only_qualified_tools():
++    from eda_agent import server
++
++    model = server._CompactFastMCP("managed-placement-unit-test")
++    for name in (*controlled.PROFILE_TOOLS, "pcb_run_drc", "app_ui"):
++        model.add_tool(lambda: {"ok": True}, name=name)
++    model.managed_altium = True
++    with patch.object(server, "_tools_ready", new_callable=AsyncMock):
++        assert {tool.name for tool in asyncio.run(model.list_tools())} == set(controlled.PROFILE_TOOLS)
++        with pytest.raises(ValueError, match="outside the managed"):
++            asyncio.run(model.call_tool("pcb_run_drc", {}))
++        with pytest.raises(ValueError, match="board_path and|board_path,"):
++            asyncio.run(model.call_tool("pcb_move_components", {"target_document": BOARD}))
++
++
++def test_pascal_guard_and_existing_verification_order():
++    pcb_source = (ROOT / "scripts/altium/PCB.pas").read_text(encoding="utf-8-sig")
++    status = (ROOT / "scripts/altium/StatusForm.pas").read_text(encoding="utf-8-sig")
++    handler = pcb_source.split("Function PCB_BatchMoveComponents", 1)[1].split(
++        "{..............................................................................}", 1)[0]
++    assert "JsonBool('locked', Not Comp.Moveable)" in pcb_source
++    for guard in ("PlacementAuthorized", "CurrentFocusedDocPath", "Component missing or ambiguous",
++                  "Not Comp.Moveable", "PlacementReadTurn", "PlacementAppendState"):
++        assert handler.index(guard) < handler.index("PcbBeginEdit")
++    assert "For I := Attempted Downto 0" in handler
++    assert "If RestoreVerified Then Rollback := 'verified'" in handler
++    assert "SaveDocument" not in handler
++    assert "StrToFloatDef" not in handler
++    assert "Else If Not ManagedRead(Command) Then" in status
++    for route in controlled.BRIDGE_READS:
++        assert f"(Command = '{route}')" in status
+diff --git a/tests/test_delimiter_refusals.py b/tests/test_delimiter_refusals.py
+index 3a8e410..164ad85 100644
+--- a/tests/test_delimiter_refusals.py
++++ b/tests/test_delimiter_refusals.py
+@@ -67,7 +67,8 @@ _CASES = [
+         "source_pcblib": "a.PcbLib", "dest_pcblib": "b.PcbLib",
+         "names": ["X~~Y"]}),
+     ("pcb_set_rules_enabled", {"names": ["A|B"], "enabled": False}),
+-    ("pcb_move_components", {"moves": [{"designator": "R|1", "x": 100}]}),
++    ("pcb_move_components", {"board_path": r"C:\Lab\TestBoard.PcbDoc",
++                             "units": "mil", "moves": [{"designator": "R|1", "x": 100}]}),
+     ("pcb_lock_net_routing", {"nets": ["VCC|GND"], "lock": True}),
+     ("pcb_clear_source_footprint_library",
+      {"designator_filter": ["R|1"]}),
+diff --git a/tests/test_dialog_driver_live_windows.py b/tests/test_dialog_driver_live_windows.py
+index 8ca4d10..b70dbe4 100644
+--- a/tests/test_dialog_driver_live_windows.py
++++ b/tests/test_dialog_driver_live_windows.py
+@@ -139,8 +139,13 @@ def test_it_finds_a_real_window_and_reads_its_buttons(dialog):
+     assert snapshot["dialog_count"] >= 1
+     mine = [d for d in snapshot["dialogs"] if d["hwnd"] == dialog.hwnd]
+     assert mine, "the driver cannot see a dialog that is plainly on screen"
+-    captions = {b["caption"] for b in mine[0]["buttons"]}
+-    assert {"OK", "Cancel"} <= captions, captions
++    # MessageBox button captions follow the Windows display language.
++    import win32gui
++
++    expected = {win32gui.GetWindowText(win32gui.GetDlgItem(dialog.hwnd, button_id))
++                for button_id in (1, 2)}  # Win32 IDOK and IDCANCEL
++    assert len(expected) == 2 and all(expected)
++    assert expected <= {b["caption"] for b in mine[0]["buttons"]}
+ 
+ 
+ def test_a_dry_run_presses_nothing_on_a_real_dialog(dialog):
+diff --git a/tests/test_e2e_pcb.py b/tests/test_e2e_pcb.py
+index 8e3040e..16f9444 100644
+--- a/tests/test_e2e_pcb.py
++++ b/tests/test_e2e_pcb.py
+@@ -23,7 +23,7 @@ def test_pcb_get_components(e2e_bridge):
+     u1 = next(c for c in res["components"] if c["designator"] == "U1")
+     # Shape parity with PCB_GetComponents.
+     for key in ("comment", "x", "y", "rotation", "layer", "footprint",
+-                "source_designator", "height_mils", "bbox"):
++                "source_designator", "height_mils", "bbox", "locked"):
+         assert key in u1
+     assert set(u1["bbox"]) == {"x1", "y1", "x2", "y2", "width", "height"}
+     assert u1["footprint"] == "LQFP-64"
+@@ -76,19 +76,54 @@ def test_pcb_move_component_not_found(e2e_bridge):
+         )
+ 
+ 
+-def test_pcb_batch_move_components(e2e_bridge):
+-    res = e2e_bridge.send_command(
+-        "pcb.batch_move_components",
+-        {"moves": "R1,100,200,|R2,,,90|NOPE,0,0,0"},
+-        timeout=5.0,
+-    )
+-    assert res["moves_applied"] == 2
+-    assert res["failed"] == 1
++def test_pcb_batch_move_components(e2e_bridge, altium_sim):
++    def move(packet, dry=False, units="mil"):
++        return e2e_bridge.send_command(
++            "pcb.batch_move_components",
++            {"board_path": r"C:\Lab\Board.PcbDoc", "units": units,
++             "dry_run": dry, "moves": packet},
++            timeout=5.0,
++        )
++
++    def components():
++        return e2e_bridge.send_command("pcb.get_components", timeout=5.0)["components"]
++
++    original = components()
++    valid = "R1,1000000,2000000,|R2,,,270"
++    from eda_agent.bridge.altium_bridge import AltiumCommandError
+ 
+-    comps = {c["designator"]: c
+-             for c in e2e_bridge.send_command("pcb.get_components", timeout=5.0)["components"]}
+-    assert comps["R1"]["x"] == 100 and comps["R1"]["y"] == 200
+-    assert comps["R2"]["rotation"] == 90
++    with pytest.raises(AltiumCommandError) as caught:
++        e2e_bridge.send_command("pcb.batch_move_components", {
++            "board_path": r"C:\Lab\Other.PcbDoc", "units": "mil", "dry_run": True, "moves": valid,
++        }, timeout=5.0)
++    assert caught.value.code == "BOARD_MISMATCH"
++    dry = move(valid, dry=True, units="mm")
++    assert dry["ok"] and dry["moves_applied"] == 0
++    assert set(dry) == {"ok", "board_path", "units", "rotation_units", "dry_run",
++                        "moves_applied", "rollback", "refresh_ok", "reason", "components"}
++    assert set(dry["components"][0]) == {"designator", "status", "before", "target", "after"}
++    assert dry["components"][0]["target"] == {"x": 2.54, "y": 5.08, "rotation": 0}
++    assert dry["components"][0]["status"] == "validated"
++    assert components() == original
++
++    for invalid in (valid + "|NOPE,0,0,0", "R1,0,,|R2,,,45", "R1,2,,|r1,3,,"):
++        rejected = move(invalid)
++        assert not rejected["ok"] and rejected["code"] == "VALIDATION_FAILED"
++        assert rejected["moves_applied"] == 0 and components() == original
++
++    altium_sim.board.components[2].locked = True
++    locked_snapshot = components()
++    rejected = move(valid + "|U1,0,,")
++    assert "Locked" in rejected["reason"] and components() == locked_snapshot
++
++    result = move(valid)
++    assert result["ok"] and result["moves_applied"] == 2
++    assert result["components"][0]["after"] == {"x": 100, "y": 200, "rotation": 0}
++    assert result["components"][1]["after"]["rotation"] == 270
++    actual = {part["designator"]: part for part in components()}
++    assert actual["R1"]["x"] == 100 and actual["R1"]["y"] == 200
++    assert actual["R2"]["rotation"] == 270
++    assert actual["U1"] == locked_snapshot[2]
+ 
+ 
+ def test_pcb_place_via_roundtrip(e2e_bridge):
+diff --git a/tests/test_every_tool_takes_items.py b/tests/test_every_tool_takes_items.py
+index 775c1fe..1033ef1 100644
+--- a/tests/test_every_tool_takes_items.py
++++ b/tests/test_every_tool_takes_items.py
+@@ -41,6 +41,7 @@ class WireBridge:
+     send_command_async = REAL_SEND_ASYNC
+     send_bulk_async = REAL_SEND_BULK
+     _bulk_item_outcome = staticmethod(ITEM_OUTCOME)
++    _refuse_command = staticmethod(ab.refuse_command)
+ 
+     def __init__(self, fail_on=None):
+         self.requests: list = []
+@@ -193,10 +194,10 @@ def test_the_schema_offers_items_and_no_longer_requires_the_rest():
+     assert sig.parameters["x"].default is None
+ 
+ 
+-def test_every_advertised_tool_that_should_take_items_does():
++def test_every_advertised_tool_that_should_take_items_does(offline_altium_catalogue):
+     """The guard: a tool registered some other way would quietly have no
+     bulk form, and one on the no-bulk list must not offer it."""
+-    from eda_agent.server import mcp
++    mcp = offline_altium_catalogue
+ 
+     tools = asyncio.run(mcp.list_tools())
+     lacking = []
+@@ -215,8 +216,8 @@ def test_every_advertised_tool_that_should_take_items_does():
+     assert tool_bulk.LIST_NATIVE <= {t.name for t in tools}
+ 
+ 
+-def test_the_folded_batch_names_are_unadvertised_and_still_reachable():
+-    from eda_agent.server import mcp
++def test_the_folded_batch_names_are_unadvertised_and_still_reachable(offline_altium_catalogue):
++    mcp = offline_altium_catalogue
+     from eda_agent.tools.folds import FOLDED_BATCH, call_form, reach_of
+ 
+     advertised = {t.name for t in asyncio.run(mcp.list_tools())}
+diff --git a/tests/test_foreground_guard.py b/tests/test_foreground_guard.py
+index b19c649..ce6fc5f 100644
+--- a/tests/test_foreground_guard.py
++++ b/tests/test_foreground_guard.py
+@@ -100,8 +100,10 @@ def test_the_guard_compares_by_process_not_by_handle():
+     assert "window_pid" in source and "foreground_pid" in source
+ 
+ 
+-def test_a_missing_target_is_reported_not_ignored():
++def test_a_missing_target_is_reported_not_ignored(monkeypatch):
+     """require_foreground must not pass silently on a dead window."""
++    monkeypatch.setattr(win, "automation_enabled", lambda: True)
++    monkeypatch.setattr(win, "window_pid", lambda hwnd: None)
+     with pytest.raises(win.ForegroundLost):
+         win.require_foreground(0, "a test event")
+ 
+@@ -258,6 +260,8 @@ def _activate_pending(busy_window):
+ 
+ @pytest.fixture
+ def busy_window():
++    if not win.automation_enabled():
++        pytest.skip("live foreground tests require UI automation in the test session")
+     import sys
+     if sys.platform != "win32":
+         pytest.skip("Win32 only")
+@@ -320,6 +324,7 @@ def _no_window_calls(monkeypatch, foreground):
+     import ctypes
+ 
+     calls = {"raised": 0}
++    monkeypatch.setattr(win, "automation_enabled", lambda: True)
+     monkeypatch.setattr(win, "window_pid", lambda hwnd: 4321)
+     monkeypatch.setattr(win, "foreground_pid", foreground)
+     monkeypatch.setattr(win, "input_desktop_available", lambda: True)
+diff --git a/tests/test_lengths_given_as_json_text_are_converted.py b/tests/test_lengths_given_as_json_text_are_converted.py
+index f0f3394..85f2ed1 100644
+--- a/tests/test_lengths_given_as_json_text_are_converted.py
++++ b/tests/test_lengths_given_as_json_text_are_converted.py
+@@ -52,8 +52,7 @@ def seen(monkeypatch, workspace):
+     return got
+ 
+ 
+-def _call(name: str, arguments: dict) -> dict:
+-    from eda_agent.server import mcp
++def _call(mcp, name: str, arguments: dict) -> dict:
+     out = asyncio.run(mcp.call_tool(name, arguments))
+     body = out[1] if isinstance(out, tuple) else json.loads(out[0].text)
+     return body.get("result", body) if name == "tool_invoke" else body
+@@ -65,14 +64,14 @@ def _in_mm(seen: dict) -> None:
+     assert seen["courtyard"] == pytest.approx([-1.6, -1.3, 1.6, 1.3], abs=1e-3)
+ 
+ 
+-def test_lists_reach_the_tool_in_its_unit(seen):
+-    out = _call(TOOL, {"step_path": "a.step", "pads": PADS, "courtyard": YARD})
++def test_lists_reach_the_tool_in_its_unit(seen, offline_altium_catalogue):
++    out = _call(offline_altium_catalogue, TOOL, {"step_path": "a.step", "pads": PADS, "courtyard": YARD})
+     _in_mm(seen)
+     assert out["courtyard"] == pytest.approx(YARD) and out["length_units"] == "mil"
+ 
+ 
+-def test_the_same_lists_as_json_text_do_too(seen):
+-    out = _call(TOOL, {"step_path": "a.step", "pads": json.dumps(PADS),
++def test_the_same_lists_as_json_text_do_too(seen, offline_altium_catalogue):
++    out = _call(offline_altium_catalogue, TOOL, {"step_path": "a.step", "pads": json.dumps(PADS),
+                        "courtyard": json.dumps(YARD)})
+     _in_mm(seen)
+     # It came back as 2480 mil: given in mil, taken as mm, returned in mil.
+@@ -80,30 +79,30 @@ def test_the_same_lists_as_json_text_do_too(seen):
+     assert out["body_box_mils"] == pytest.approx([0, 0, 100, 100])
+ 
+ 
+-def test_through_tool_invoke(seen):
+-    out = _call("tool_invoke", {"name": TOOL, "arguments": {
++def test_through_tool_invoke(seen, offline_altium_catalogue):
++    out = _call(offline_altium_catalogue, "tool_invoke", {"name": TOOL, "arguments": {
+         "step_path": "a.step", "pads": json.dumps(PADS), "courtyard": json.dumps(YARD)}})
+     _in_mm(seen)
+     assert out["courtyard"] == pytest.approx(YARD)
+ 
+ 
+-def test_tool_invoke_given_its_arguments_as_text(seen):
+-    out = _call("tool_invoke", {"name": TOOL, "arguments": json.dumps({
++def test_tool_invoke_given_its_arguments_as_text(seen, offline_altium_catalogue):
++    out = _call(offline_altium_catalogue, "tool_invoke", {"name": TOOL, "arguments": json.dumps({
+         "step_path": "a.step", "pads": PADS, "courtyard": YARD})})
+     _in_mm(seen)
+     assert out["courtyard"] == pytest.approx(YARD) and out["length_units"] == "mil"
+ 
+ 
+-def test_a_number_given_as_text(seen):
+-    _call(TOOL, {"step_path": "a.step", "pads": PADS, "offset_x": "100",
++def test_a_number_given_as_text(seen, offline_altium_catalogue):
++    _call(offline_altium_catalogue, TOOL, {"step_path": "a.step", "pads": PADS, "offset_x": "100",
+                  "tolerance": "3.937"})
+     assert seen["offset_x"] == pytest.approx(2.54)
+     assert seen["tolerance"] == pytest.approx(0.1, abs=1e-4)
+ 
+ 
+-def test_in_the_tools_own_unit_the_text_is_read_and_nothing_scaled(seen):
++def test_in_the_tools_own_unit_the_text_is_read_and_nothing_scaled(seen, offline_altium_catalogue):
+     mm = [{"designator": "1", "x": -1.0, "y": -0.4375, "x_size": 0.2, "y_size": 0.675}]
+-    out = _call(TOOL, {"step_path": "a.step", "pads": json.dumps(mm),
++    out = _call(offline_altium_catalogue, TOOL, {"step_path": "a.step", "pads": json.dumps(mm),
+                        "courtyard": "[-1.6, -1.3, 1.6, 1.3]", "length_units": "mm"})
+     assert seen["pads"] == mm and seen["courtyard"] == [-1.6, -1.3, 1.6, 1.3]
+     assert out["courtyard"] == [-1.6, -1.3, 1.6, 1.3] and out["length_units"] == "mm"
+diff --git a/tests/test_locale_decimal.py b/tests/test_locale_decimal.py
+index 9965e25..8528634 100644
+--- a/tests/test_locale_decimal.py
++++ b/tests/test_locale_decimal.py
+@@ -111,7 +111,7 @@ def test_no_bare_locale_conversion_outside_the_wrappers():
+ # Neither wrapper may mutate the shared global.
+ # ---------------------------------------------------------------------------
+ 
+-@pytest.mark.parametrize("name", ["FloatToJsonStr", "StrToFloatDef"])
++@pytest.mark.parametrize("name", ["FloatToJsonStr", "JsonParseFloat"])
+ def test_the_wrappers_do_not_mutate_the_global_separator(name):
+     """Both used to set DecimalSeparator and restore it afterwards.
+ 
+@@ -149,7 +149,7 @@ def test_the_parse_side_pre_validates_rather_than_relying_on_except():
+         "StrToFloatDef no longer calls IsFloatStr, so a non-numeric value "
+         "reaches StrToFloat and raises, which ends the polling loop")
+     guard = code.index("IsFloatStr")
+-    convert = code.index("StrToFloat(")
++    convert = code.index("JsonParseFloat(")
+     assert guard < convert, (
+         "the IsFloatStr check must come BEFORE the conversion, or the "
+         "conversion still raises")
+@@ -169,7 +169,7 @@ def test_is_float_str_rejects_the_locale_comma():
+ # ---------------------------------------------------------------------------
+ 
+ @pytest.mark.parametrize(
+-    "name", ["IsFloatStr", "FloatToJsonStr", "StrToFloatDef"])
++    "name", ["IsFloatStr", "FloatToJsonStr", "JsonParseFloat", "StrToFloatDef"])
+ def test_the_cross_validated_copy_matches_the_real_source(name):
+     original = _function_source(
+         UTILS.read_text(encoding="utf-8", errors="replace"), name)
+diff --git a/tests/test_non_ascii_paths_and_bom_responses.py b/tests/test_non_ascii_paths_and_bom_responses.py
+index 677e757..5f48055 100644
+--- a/tests/test_non_ascii_paths_and_bom_responses.py
++++ b/tests/test_non_ascii_paths_and_bom_responses.py
+@@ -9,17 +9,19 @@ from __future__ import annotations
+ 
+ import inspect
+ 
+-from eda_agent.config import _pointer_encoding
++import pytest
++
++import eda_agent.config as config
+ from eda_agent.diag import health
+ from eda_agent.diag.checks import Status
+ 
+ 
+-def test_pointer_with_an_accented_path_is_read_not_crashed(tmp_path,
+-                                                          monkeypatch):
++@pytest.mark.parametrize("encoding, profile", [("cp1252", "Jos\u00e9"), ("cp1251", "\u0418\u0432\u0430\u043d")])
++def test_pointer_with_a_non_ascii_path_is_read_not_crashed(tmp_path, monkeypatch, encoding, profile):
+     pointer = tmp_path / "workspace.txt"
+-    pointer.write_bytes("C:/Users/Jos\u00e9/EDA Agent/workspace".encode(
+-        _pointer_encoding()))
++    pointer.write_bytes(f"C:/Users/{profile}/EDA Agent/workspace".encode(encoding))
+     monkeypatch.setenv("EDA_AGENT_POINTER_FILE", str(pointer))
++    monkeypatch.setattr(config, "_pointer_encoding", lambda: encoding)
+     check = health._check_pointer_file()
+     # It may legitimately disagree with the configured workspace; what it
+     # must not do is fail to decode the file.
+@@ -30,7 +32,6 @@ def test_an_undecodable_pointer_is_reported_not_raised(tmp_path, monkeypatch):
+     pointer = tmp_path / "workspace.txt"
+     pointer.write_bytes(b"\x81\x8d\x8f\x90\x9d")
+     monkeypatch.setenv("EDA_AGENT_POINTER_FILE", str(pointer))
+-    import eda_agent.config as config
+     monkeypatch.setattr(config, "_pointer_encoding", lambda: "utf-8")
+     check = health._check_pointer_file()
+     assert check.status == Status.FAIL
+diff --git a/tests/test_pad_writer_one_tool.py b/tests/test_pad_writer_one_tool.py
+index aaef055..d971715 100644
+--- a/tests/test_pad_writer_one_tool.py
++++ b/tests/test_pad_writer_one_tool.py
+@@ -15,7 +15,6 @@ import json
+ 
+ import pytest
+ 
+-from eda_agent.server import mcp
+ from eda_agent.tools import library
+ 
+ 
+@@ -35,7 +34,7 @@ def bridge(monkeypatch):
+     return b
+ 
+ 
+-def _call(**kw):
++def _call(mcp, **kw):
+     out = asyncio.run(mcp.call_tool("lib_set_pad_properties", kw))
+     payload = out[1] if isinstance(out, tuple) else out
+     if isinstance(payload, list):
+@@ -43,8 +42,8 @@ def _call(**kw):
+     return payload
+ 
+ 
+-def test_items_by_id_are_one_call_to_the_id_writer(bridge):
+-    out = _call(footprint_name="F", items=[
++def test_items_by_id_are_one_call_to_the_id_writer(bridge, offline_altium_catalogue):
++    out = _call(offline_altium_catalogue, footprint_name="F", items=[
+         {"id": "A1", "new_name": "5", "x_mm": 1.0, "y_mm": 2.0},
+         {"id": "A2", "new_name": "7"}])
+     assert out == {"success": True, "length_units": "mil"}
+@@ -55,15 +54,15 @@ def test_items_by_id_are_one_call_to_the_id_writer(bridge):
+     assert params["rows"] == "id=A1;x_mm=1;y_mm=2;new_name=5~~id=A2;new_name=7"
+ 
+ 
+-def test_one_pad_by_id_uses_the_id_writer(bridge):
+-    _call(footprint_name="F", id="A1", x_size=40)
++def test_one_pad_by_id_uses_the_id_writer(bridge, offline_altium_catalogue):
++    _call(offline_altium_catalogue, footprint_name="F", id="A1", x_size=40)
+     assert bridge.sent == [("library.set_pad_geometry",
+                             {"footprint_name": "F", "rows": "id=A1;x_size=40",
+                              "library_path": ""})]
+ 
+ 
+-def test_items_by_name_still_run_one_by_one(bridge):
+-    out = _call(footprint_name="F", items=[{"pad_name": "1", "x_size": 40},
++def test_items_by_name_still_run_one_by_one(bridge, offline_altium_catalogue):
++    out = _call(offline_altium_catalogue, footprint_name="F", items=[{"pad_name": "1", "x_size": 40},
+                                            {"pad_name": "2", "x_size": 50}])
+     assert out["bulk"] is True and out["succeeded"] == 2
+     assert [c for c, _ in bridge.sent] == ["library.set_pad_properties"] * 2
+@@ -77,32 +76,35 @@ def test_items_by_name_still_run_one_by_one(bridge):
+     ([{"id": "A1", "x_size": 40, "footprint_name": "G"},
+       {"id": "A2", "x_size": 40}], "footprint_name differs"),
+ ])
+-def test_a_list_that_mixes_ways_of_naming_is_refused_unwritten(bridge, items, words):
+-    out = _call(footprint_name="F", items=items)
++def test_a_list_that_mixes_ways_of_naming_is_refused_unwritten(bridge, items, words, offline_altium_catalogue):
++    out = _call(offline_altium_catalogue, footprint_name="F", items=items)
+     assert out["success"] is False and words in out["error"]
+     assert bridge.sent == []
+ 
+ 
+-def test_the_position_guard_belongs_to_a_pad_named_by_id(bridge):
+-    out = _call(footprint_name="F", pad_name="1", x_mm=1.0)
++def test_the_position_guard_belongs_to_a_pad_named_by_id(bridge, offline_altium_catalogue):
++    out = _call(offline_altium_catalogue, footprint_name="F", pad_name="1", x_mm=1.0)
+     assert out["success"] is False and "x / y" in out["error"]
+     assert bridge.sent == []
+ 
+ 
+-def test_one_pad_writer_is_advertised_and_the_id_writer_stays_reachable():
++def test_one_pad_writer_is_advertised_and_the_id_writer_stays_reachable(offline_altium_catalogue):
++    mcp = offline_altium_catalogue
+     advertised = {t.name for t in asyncio.run(mcp.list_tools())}
+     assert "lib_set_pad_properties" in advertised
+     assert "lib_set_pad_geometry" not in advertised
+     assert "lib_set_pad_geometry" in (getattr(mcp, "hidden", {}) or {})
+ 
+ 
+-def test_every_field_the_id_writer_takes_can_be_given_by_id():
++def test_every_field_the_id_writer_takes_can_be_given_by_id(offline_altium_catalogue):
+     """The fields passed on for an id are the tool's own arguments, so a
+     new pad field cannot be added to one writer and silently dropped."""
+     import inspect
+ 
+     from eda_agent.tools.bulk import single
+ 
++    mcp = offline_altium_catalogue
++
+     tool = next(t for t in asyncio.run(mcp.list_tools())
+                 if t.name == "lib_set_pad_properties")
+     props = set(tool.inputSchema["properties"])
+@@ -113,22 +115,22 @@ def test_every_field_the_id_writer_takes_can_be_given_by_id():
+     assert expected == set(library._PAD_CALL_FIELDS)
+ 
+ 
+-def test_a_pad_name_can_be_cleared_by_name_or_by_id(bridge):
++def test_a_pad_name_can_be_cleared_by_name_or_by_id(bridge, offline_altium_catalogue):
+     # The unused balls of a standard BGA footprint carry no name, so the
+     # pin to pad comparison leaves them out.
+-    _call(footprint_name="F", pad_name="NC", clear_name=True)
++    _call(offline_altium_catalogue, footprint_name="F", pad_name="NC", clear_name=True)
+     command, params = bridge.sent[0]
+     assert command == "library.set_pad_properties"
+     assert params["pad_name"] == "NC" and params["clear_name"] == "true"
+-    _call(footprint_name="F", items=[{"id": "A1", "clear_name": True},
++    _call(offline_altium_catalogue, footprint_name="F", items=[{"id": "A1", "clear_name": True},
+                                      {"id": "A2", "clear_name": True}])
+     command, params = bridge.sent[1]
+     assert command == "library.set_pad_geometry"
+     assert params["rows"] == "id=A1;clear_name=true~~id=A2;clear_name=true"
+ 
+ 
+-def test_clearing_and_renaming_one_pad_together_is_refused(bridge):
+-    out = _call(footprint_name="F", pad_name="NC", clear_name=True, new_name="5")
++def test_clearing_and_renaming_one_pad_together_is_refused(bridge, offline_altium_catalogue):
++    out = _call(offline_altium_catalogue, footprint_name="F", pad_name="NC", clear_name=True, new_name="5")
+     assert out["success"] is False and "one of them" in out["error"]
+     assert not bridge.sent
+ 
+diff --git a/tests/test_readme_tool_counts.py b/tests/test_readme_tool_counts.py
+index 92b7600..5fb53a0 100644
+--- a/tests/test_readme_tool_counts.py
++++ b/tests/test_readme_tool_counts.py
+@@ -126,77 +126,24 @@ def test_the_section_counts_are_still_derivable():
+ 
+ PYPROJECT = REPO_ROOT / "pyproject.toml"
+ 
+-#: How far the real count may sit from an "around N" claim before the
+-#: wording stops being honest. Half a hundred either way: at 449 you
+-#: would say "around 450", at 351 you would say "around 350".
+-_APPROX_TOLERANCE = 50
++def _managed_reads() -> int:
++    from eda_agent.placement.controlled import PROFILE_TOOLS
+ 
++    assert "pcb_move_components" in PROFILE_TOOLS
++    return len(PROFILE_TOOLS) - 1
+ 
+-def _registered(backend: str) -> int:
+-    import asyncio
+-
+-    from eda_agent.server import register_backend
+-    from eda_agent.tools.registry import ToolRegistry
+-
+-    registry = ToolRegistry()
+-    register_backend(registry, backend, "full")
+-    return len(asyncio.run(registry.list_tools()))
+-
+-
+-def test_the_approximate_altium_count_is_still_fair():
+-    actual = _registered("altium")
+-    readme = README.read_text(encoding="utf-8", errors="replace")
+ 
+-    claims = [int(m) for m in
+-              re.findall(r"(?:around|~)\s*(\d{3})\s*tools", readme, re.I)]
+-    assert claims, (
+-        "the README no longer states an approximate Altium tool count; "
+-        "if the wording changed, update this test to match it")
++def test_the_readme_managed_altium_count_matches_the_profile():
++    readme = README.read_text(encoding="utf-8")
++    assert f"{_managed_reads()} approved reads" in readme
++    assert "scoped PCB placement" in readme
+ 
+-    wrong = sorted({c for c in claims if abs(c - actual) > _APPROX_TOLERANCE})
+-    assert not wrong, (
+-        f"the README claims {wrong} tools but the Altium backend "
+-        f"registers {actual}. Round {actual} to the nearest hundred and "
+-        f"update every headline claim.")
+ 
+-
+-def test_the_both_backend_lower_bound_is_still_true():
+-    actual = _registered("both")
+-    readme = README.read_text(encoding="utf-8", errors="replace")
+-
+-    bounds = [int(m) for m in re.findall(r"(\d{3})\+\s*with both", readme, re.I)]
+-    assert bounds, (
+-        "the README no longer states a '<N>+ with both' lower bound; if "
+-        "the wording changed, update this test to match it")
+-
+-    broken = sorted({b for b in bounds if actual < b})
+-    assert not broken, (
+-        f"the README promises more than {broken} tools with both "
+-        f"backends but only {actual} register, so the claim is false.")
+-
+-
+-def test_the_pypi_description_agrees_with_the_readme():
+-    """pyproject is the copy nobody thinks to update.
+-
+-    It is not rendered anywhere in the repo, so a stale count there
+-    survives every review and shows up only on the PyPI page.
+-    """
+-    actual = _registered("altium")
+-    text = PYPROJECT.read_text(encoding="utf-8", errors="replace")
+-    description = re.search(r'^description\s*=\s*"(.*)"', text, re.M)
+-    assert description, "no description in pyproject.toml"
+-
+-    claims = [int(m) for m in
+-              re.findall(r"(?:around|~)\s*(\d{3})\s*tools",
+-                         description.group(1), re.I)]
+-    assert claims, (
+-        "the PyPI description no longer states a tool count; if that is "
+-        "deliberate, drop this test")
+-
+-    wrong = sorted({c for c in claims if abs(c - actual) > _APPROX_TOLERANCE})
+-    assert not wrong, (
+-        f"pyproject.toml advertises {wrong} tools on PyPI but the Altium "
+-        f"backend registers {actual}.")
++def test_the_package_description_matches_the_managed_profile():
++    project = PYPROJECT.read_text(encoding="utf-8")
++    description = re.search(r'^description\s*=\s*"(.*)"', project, re.M)
++    assert description and f"{_managed_reads()} approved reads" in description[1]
++    assert "scoped Altium PCB placement" in description[1]
+ 
+ 
+ # ---------------------------------------------------------------------
+diff --git a/tests/test_server_answers_before_tools_register.py b/tests/test_server_answers_before_tools_register.py
+index c2719ae..9cdf380 100644
+--- a/tests/test_server_answers_before_tools_register.py
++++ b/tests/test_server_answers_before_tools_register.py
+@@ -223,7 +223,11 @@ def test_the_saved_lists_are_the_lists_the_session_gives():
+     assert ours["prompts/list"] == prompts.model_dump(by_alias=True, mode="json", exclude_none=True)
+     assert ours["resources/list"] == resources.model_dump(by_alias=True, mode="json",
+                                                           exclude_none=True)
+-    assert len(ours["tools/list"]["tools"]) > 100
++    if srv.mcp.managed_altium and not srv.mcp.managed_with_kicad:
++        from eda_agent.placement.controlled import PROFILE_TOOLS
++        assert {tool.name for tool in tools.tools} == set(PROFILE_TOOLS)
++    else:
++        assert len(tools.tools) > 100
+ 
+ 
+ def _relay(tmp_path, lines, saved_key_parts, key_parts):
+diff --git a/tests/test_server_instructions.py b/tests/test_server_instructions.py
+index 906066f..4a9c695 100644
+--- a/tests/test_server_instructions.py
++++ b/tests/test_server_instructions.py
+@@ -92,7 +92,15 @@ def test_it_actually_reaches_the_client():
+     assert mcp.instructions, (
+         "FastMCP was constructed without instructions, so nothing the "
+         "preamble says is ever seen")
+-    assert "tool_guide" in mcp.instructions
++    assert mcp.instructions == SERVER_INSTRUCTIONS
++    named = _tools_named(mcp.instructions)
++    if mcp.managed_altium:
++        from eda_agent.placement.controlled import PROFILE_TOOLS
++        assert named == {"pcb_move_components"}
++        assert named <= set(PROFILE_TOOLS)
++        assert "dry_run" in mcp.instructions and "Locked" in mcp.instructions
++    else:
++        assert "tool_guide" in named
+ 
+ 
+ @pytest.mark.parametrize("backend", _BACKENDS)
+@@ -125,14 +133,14 @@ def test_a_backend_says_how_it_draws_a_schematic(backend):
+ 
+ 
+ def test_it_names_at_least_the_two_it_is_for():
+-    named = _tools_named(SERVER_INSTRUCTIONS)
++    named = _tools_named(build_server_instructions("full", "altium"))
+     assert {"tool_guide", "tool_catalog"} <= named
+ 
+ 
+ @pytest.mark.parametrize("namespace", ["lib_", "pcb_", "sch_", "obj_"])
+ def test_every_namespace_it_teaches_is_real(namespace):
+     """The document-to-namespace split is the preamble's central claim."""
+-    assert namespace in SERVER_INSTRUCTIONS
++    assert namespace in build_server_instructions("full", "altium")
+     assert any(t.startswith(namespace) for t in _SURFACES["altium"]), (
+         f"the preamble teaches the {namespace} namespace, which no tool "
+         f"uses any more")
+@@ -182,7 +190,8 @@ def test_an_unknown_toolset_falls_back_rather_than_crashing():
+ 
+ def test_the_mils_claim_matches_the_rest_of_the_surface():
+     """Stated to every client, so it has to hold on every backend."""
+-    assert "mils" in SERVER_INSTRUCTIONS
++    assert all("mils" in build_server_instructions("full", backend)
++               for backend in _BACKENDS)
+     for backend in _BACKENDS:
+         assert any("mils" in (t or "") for t in _tool_descriptions(backend)), (
+             f"the preamble promises mils everywhere but no {backend} tool "
+diff --git a/tests/test_server_json.py b/tests/test_server_json.py
+index 18760e5..912ec2c 100644
+--- a/tests/test_server_json.py
++++ b/tests/test_server_json.py
+@@ -25,7 +25,8 @@ PACKAGE = SERVER["packages"][0]
+ def test_the_entry_lists_this_package_at_this_version():
+     assert PACKAGE["registryType"] == "pypi"
+     assert PACKAGE["identifier"] == PROJECT["name"]
+-    assert SERVER["version"] == PACKAGE["version"] == PROJECT["version"]
++    # The public Registry entry identifies the upstream release on PyPI.
++    assert SERVER["version"] == PACKAGE["version"] == PROJECT["version"].split("+", 1)[0]
+ 
+ 
+ def test_the_readme_names_the_entry_for_the_registry_to_find():
+diff --git a/tests/test_server_starts_per_backend.py b/tests/test_server_starts_per_backend.py
+index 74bb2cb..daa0871 100644
+--- a/tests/test_server_starts_per_backend.py
++++ b/tests/test_server_starts_per_backend.py
+@@ -22,6 +22,8 @@ import sys
+ 
+ import pytest
+ 
++from eda_agent.placement.controlled import PROFILE_TOOLS
++
+ _PROBE = """
+ import asyncio, json, warnings
+ warnings.filterwarnings("ignore")
+@@ -37,7 +39,7 @@ print(json.dumps({
+ 
+ #: A floor, not a target. The point is "the surface is there", not a
+ #: number that has to be edited whenever a tool is added.
+-_MINIMUM = {"altium": 300, "easyeda": 150, "kicad": 80}
++_MINIMUM = {"easyeda": 150, "kicad": 80}
+ 
+ #: One tool per backend that must be reachable, chosen because its
+ #: absence would mean that backend's own registration silently did
+@@ -74,6 +76,9 @@ def test_the_server_starts_and_registers_its_surface(backend):
+     assert info["backend"] == backend, (
+         f"asked for {backend}, the server came up as {info['backend']}")
+     assert info["name"] == f"eda-agent-{backend}"
++    if backend == "altium":
++        assert set(info["names"]) == set(PROFILE_TOOLS)
++        return
+     assert info["count"] >= _MINIMUM[backend], (
+         f"{backend} advertised only {info['count']} tools, below the "
+         f"{_MINIMUM[backend]} floor: registration probably part-failed")
+@@ -97,7 +102,12 @@ def test_the_backends_do_not_advertise_each_others_tools():
+ 
+     assert not {n for n in easyeda if n.startswith("kicad_")}
+     assert not {n for n in altium if n.startswith("easyeda_")}
+-    assert "sch_draw_template" in altium
+-    assert "sch_draw_template" not in easyeda, (
+-        "the Altium template drawer is advertised on EasyEDA, where "
+-        "it would fail at its first bridge call")
++    assert "pcb_move_components" in altium and "pcb_move_components" not in easyeda
++    assert "sch_draw_template" not in (altium | easyeda)
++
++
++def test_both_keeps_the_managed_altium_surface_and_kicad_tools():
++    both = set(_start("both")["names"])
++    kicad = {name for name in _start("kicad")["names"] if name.startswith("kicad_")}
++    assert kicad
++    assert both == set(PROFILE_TOOLS) | kicad
+diff --git a/tests/test_updates.py b/tests/test_updates.py
+index 0fceb6e..f8cd3ad 100644
+--- a/tests/test_updates.py
++++ b/tests/test_updates.py
+@@ -164,6 +164,7 @@ def test_local_work_is_never_touched(clones, local):
+ 
+ 
+ def test_a_package_install_is_told_how(monkeypatch, tmp_path):
++    monkeypatch.setattr(updates, "_from_index", lambda: False)
+     monkeypatch.setattr(updates, "repo_root", lambda: None)
+     monkeypatch.setattr(updates, "_cache_path", lambda: tmp_path / "c.json")
+     monkeypatch.setattr(updates, "_installed_version", lambda: "0.8.0")
+@@ -175,6 +176,7 @@ def test_a_package_install_is_told_how(monkeypatch, tmp_path):
+ 
+ 
+ def test_a_package_install_hears_of_a_newer_version(monkeypatch, tmp_path):
++    monkeypatch.setattr(updates, "_from_index", lambda: False)
+     monkeypatch.setattr(updates, "repo_root", lambda: None)
+     monkeypatch.setattr(updates, "_cache_path", lambda: tmp_path / "c.json")
+     monkeypatch.setattr(updates, "_installed_version", lambda: "0.8.1")
+@@ -189,6 +191,7 @@ def test_a_package_install_hears_of_a_newer_version(monkeypatch, tmp_path):
+ 
+ 
+ def _git_package(monkeypatch, tmp_path, installed_commit, head):
++    monkeypatch.setattr(updates, "_from_index", lambda: False)
+     monkeypatch.setattr(updates, "repo_root", lambda: None)
+     monkeypatch.setattr(updates, "_cache_path", lambda: tmp_path / "c.json")
+     monkeypatch.setattr(updates, "_installed_version", lambda: "0.8.1")
+@@ -354,8 +357,10 @@ def test_the_server_puts_the_news_on_a_real_tool_call(monkeypatch):
+     from eda_agent.server import mcp
+     sent = iter([{"update_available": True}, None])
+     monkeypatch.setattr(updates, "notice_once", lambda: next(sent))
+-    first = asyncio.run(mcp.call_tool("tool_guide", {"task": "place a via"}))
+-    second = asyncio.run(mcp.call_tool("tool_guide", {"task": "place a via"}))
++    args = {"board_path": r"C:\Lab\Board.PcbDoc", "units": "mil",
++            "moves": [{"designator": "R1", "rotation": 45}]}
++    first = asyncio.run(mcp.call_tool("pcb_move_components", args))
++    second = asyncio.run(mcp.call_tool("pcb_move_components", args))
+     assert first[1]["update"] == {"update_available": True}
+     assert '"update"' in first[0][0].text
+     assert "update" not in second[1]
+diff --git a/tests/test_version_is_consistent.py b/tests/test_version_is_consistent.py
+index 84661fd..330ba55 100644
+--- a/tests/test_version_is_consistent.py
++++ b/tests/test_version_is_consistent.py
+@@ -53,7 +53,7 @@ def test_package_version_matches_pyproject():
+ def test_the_version_looks_like_a_version():
+     """Guards against an empty or placeholder string passing the match."""
+     declared = _pyproject_version()
+-    assert re.fullmatch(r"\d+\.\d+\.\d+([.-]\w+)?", declared), (
++    assert re.fullmatch(r"\d+\.\d+\.\d+(?:[.-]\w+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?", declared), (
+         f"{declared!r} is not a recognisable version")
+ 
+ 
+@@ -142,7 +142,11 @@ def test_the_release_procedure_names_the_current_package_version():
+         pytest.skip("the procedure does not pin the package version")
+ 
+     version = _pyproject_version()
+-    assert f"`{version}`" in text, (
++    upstream, _, local = version.partition("+")
++    if local:
++        config = (REPO / "docs" / "CONFIG.md").read_text(encoding="utf-8")
++        assert f"`{version}`" in config
++    assert f"`{upstream}`" in text, (
+         f"docs/RELEASE_VERIFICATION.md pins mcp_server_version but does "
+         f"not name the current package version {version!r}. A reader "
+         f"comparing app_ping against a stale number would read a correct "
+diff --git a/tests/test_version_is_unreleased.py b/tests/test_version_is_unreleased.py
+index 3fff3a0..01b9b3a 100644
+--- a/tests/test_version_is_unreleased.py
++++ b/tests/test_version_is_unreleased.py
+@@ -154,6 +154,14 @@ def test_a_release_version_is_declared_only_on_its_tagged_commit():
+     build from main never names a release that has not been published.
+     A final X.Y.Z belongs to the commit scripts/release.py tags."""
+     version = _declared_version()
++    upstream, separator, local = version.partition("+")
++    if separator:
++        assert re.fullmatch(r"\d+\.\d+\.\d+", upstream)
++        assert re.fullmatch(r"[a-z0-9]+(?:\.[a-z0-9]+)*", local)
++        tags = _tags()
++        if tags:
++            assert f"v{upstream}" in tags and f"v{version}" not in tags
++        return
+     if re.fullmatch(r"\d+\.\d+\.\d+\.dev\d+", version):
+         return
+     assert re.fullmatch(r"\d+\.\d+\.\d+", version), (

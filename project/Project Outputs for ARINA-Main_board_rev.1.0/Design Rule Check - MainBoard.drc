@@ -1,0 +1,99 @@
+Protel Design System Design Rule Check
+PCB File : C:\Altium\ARINA-Main_board_rev.1.0\project\MainBoard.PcbDoc
+Date     : 28.12.2026
+Time     : 13:48:23
+
+Processing Rule : Clearance Constraint (Gap=0.5mm) ((InNetClass('USB_90') Or InNetClass('DIGITAL_50')) And (IsTrack Or IsArc) And Not InPoly),(All)
+Rule Violations :0
+
+Processing Rule : Clearance Constraint (Gap=0.5mm) (InNetClass('RF_50') And (IsTrack Or IsArc)),(All)
+Rule Violations :0
+
+Processing Rule : Clearance Constraint (Gap=0.5mm) (InNetClass('ANALOG_AUDIO')),(InNetClass('BUCK_SW') Or InNetClass('LOAD_OUTPUTS'))
+Rule Violations :0
+
+Processing Rule : Clearance Constraint (Gap=0.2mm) (All),(All)
+Rule Violations :0
+
+Processing Rule : Clearance Constraint (Gap=0.2mm) (InPoly),(All)
+Rule Violations :0
+
+Processing Rule : Clearance Constraint (Gap=0.5mm) (IsPad And (HoleSize > 0) And (PadIsPlated = 'False')),(All)
+Rule Violations :0
+
+Processing Rule : Clearance Constraint (Gap=0.15mm) (InNetClass('USB_90')),(InNetClass('USB_90'))
+Rule Violations :0
+
+Processing Rule : Clearance Constraint (Gap=0.2mm) (InNetClass('RF_50')),(InPoly And InNet('GND') And OnLayer('Top Signal'))
+Rule Violations :0
+
+Processing Rule : Short-Circuit Constraint (Allowed=No) (All),(All)
+Rule Violations :0
+
+Processing Rule : Un-Routed Net Constraint ( (All) )
+Rule Violations :0
+
+Processing Rule : Width Constraint (Min=0.15mm) (Max=0.17mm) (Preferred=0.159mm) (InNetClass('USB_90'))
+Rule Violations :0
+
+Processing Rule : Width Constraint (Min=0.15mm) (Max=0.154mm) (Preferred=0.15mm) (InNetClass('RF_50'))
+Rule Violations :0
+
+Processing Rule : Width Constraint (Min=0.15mm) (Max=0.171mm) (Preferred=0.15mm) (InNetClass('DIGITAL_50'))
+Rule Violations :0
+
+Processing Rule : Width Constraint (Min=1mm) (Max=5mm) (Preferred=2mm) (InNet('OUT_FL+') Or InNet('OUT_FL-')
+Or InNet('OUT_FR+') Or InNet('OUT_FR-')
+Or InNet('OUT_RL+') Or InNet('OUT_RL-')
+Or InNet('OUT_RR+') Or InNet('OUT_RR-'))
+Rule Violations :0
+
+Processing Rule : Width Constraint (Min=0.15mm) (Max=5mm) (Preferred=0.25mm) (All)
+Rule Violations :0
+
+Processing Rule : Width Constraint (Min=0.3mm) (Max=5mm) (Preferred=0.6mm) (InNetClass('POWER_RAILS') Or InNetClass('LOAD_OUTPUTS'))
+Rule Violations :0
+
+Processing Rule : Routing Topology Rule(Topology=Shortest) (All)
+Rule Violations :0
+
+Processing Rule : Routing Layers(InNet('AMP_STBY') Or InNet('I2C1_SDA'))
+Rule Violations :0
+
+Processing Rule : Routing Layers(InNetClass('DIGITAL_50'))
+Rule Violations :0
+
+Processing Rule : Routing Layers(All)
+Rule Violations :0
+
+Processing Rule : Routing Layers(InNetClass('RF_50'))
+Rule Violations :0
+
+Processing Rule : Routing Layers(InNetClass('USB_90'))
+Rule Violations :0
+
+Processing Rule : Routing Via (MinHoleWidth=0.4mm) (MaxHoleWidth=0.5mm) (PreferredHoleWidth=0.4mm) (MinWidth=0.8mm) (MaxWidth=1mm) (PreferedWidth=0.8mm) ((InNetClass('POWER_RAILS') Or InNetClass('LOAD_OUTPUTS')) And Not IsComponentVia)
+Rule Violations :0
+
+Processing Rule : Routing Via (MinHoleWidth=0.3mm) (MaxHoleWidth=0.3mm) (PreferredHoleWidth=0.3mm) (MinWidth=0.6mm) (MaxWidth=0.7mm) (PreferedWidth=0.7mm) (Not IsComponentVia)
+Rule Violations :0
+
+Processing Rule : Routing Via (MinHoleWidth=0.2mm) (MaxHoleWidth=0.5mm) (PreferredHoleWidth=0.2mm) (MinWidth=0.4mm) (MaxWidth=1mm) (PreferedWidth=0.5mm) (IsComponentVia)
+Rule Violations :0
+
+Processing Rule : Power Plane Connect Rule(Relief Connect )(Expansion=0.508mm) (Conductor Width=0.254mm) (Air Gap=0.254mm) (Entries=4) (All)
+Rule Violations :0
+
+Processing Rule : Minimum Annular Ring (Minimum=0.1mm) (IsVia)
+Rule Violations :0
+
+Processing Rule : Minimum Annular Ring (Minimum=0.15mm) (IsPad And (HoleSize > 0) And (PadIsPlated = 'True'))
+Rule Violations :0
+
+Processing Rule : Hole To Hole Clearance (Gap=0.2mm) (All),(All)
+Rule Violations :0
+
+
+Violations Detected : 0
+Waived Violations : 0
+Time Elapsed        : 00:00:00
