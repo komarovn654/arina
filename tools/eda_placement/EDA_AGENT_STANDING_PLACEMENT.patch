@@ -1,0 +1,154 @@
+--- a/src/eda_agent/placement/controlled.py
++++ b/src/eda_agent/placement/controlled.py
+@@ -11,6 +11,7 @@
+ 
+ MOVE_COMMAND = "pcb.batch_move_components"
+ PERMIT_FILE = "placement-permit.json"
++BOARD_PATH_FILE = "placement-board-path.txt"
+ PROFILE_TOOLS = (
+     "app_ping", "proj_list_documents", "proj_get_bom", "pcb_get_board_outline",
+     "pcb_get_components", "pcb_get_component_pads", "pcb_get_copper", "pcb_get_layer_stackup",
+@@ -42,12 +43,21 @@
+ 
+ 
+ def load_permit(workspace=None):
+-    """Load operator-owned placement scope. Missing or invalid scope denies writes."""
++    """Load the local component permit, or the provisioned board scope."""
+     if workspace is None:
+         from ..config import get_config
+         workspace = get_config().workspace_dir
++    workspace = Path(workspace)
+     try:
+-        doc = json.loads((Path(workspace) / PERMIT_FILE).read_text(encoding="utf-8-sig"))
++        doc = json.loads((workspace / PERMIT_FILE).read_text(encoding="utf-8-sig"))
++    except FileNotFoundError:
++        try:
++            board = (workspace / BOARD_PATH_FILE).read_text(encoding="utf-8-sig").strip()
++        except (OSError, ValueError):
++            return None
++        if not valid_board_path(board):
++            return None
++        return ntpath.normcase(board), None
+     except (OSError, ValueError):
+         return None
+     if not isinstance(doc, dict) or set(doc) != {"board_path", "designators"}:
+@@ -79,7 +89,9 @@
+     names = [entry.split(",", 1)[0].upper() for entry in entries]
+     return (0 < len(entries) <= 64
+             and all(entry.count(",") == 3 for entry in entries)
+-            and len(set(names)) == len(entries) and set(names) <= permit[1])
++            and len(set(names)) == len(entries)
++            and all(valid_designator(name) for name in names)
++            and (permit[1] is None or set(names) <= permit[1]))
+ 
+ 
+ def encode_coord(value, name, scale, limit):
+--- a/scripts/altium/PCB.pas
++++ b/scripts/altium/PCB.pas
+@@ -5994,7 +5994,16 @@
+ Var Content, Target : String;
+ Begin
+     Result := False;
+-    If Not FileExists(WorkspaceDir + 'placement-permit.json') Then Exit;
++    Names := '';
++    If Not FileExists(WorkspaceDir + 'placement-permit.json') Then
++    Begin
++        If Not FileExists(WorkspaceDir + 'placement-board-path.txt') Then Exit;
++        Target := CanonicalPathValue('board_path', Trim(ReadFileContent(
++            WorkspaceDir + 'placement-board-path.txt')));
++        Result := (Target <> '') And (UpperCase(Target) = UpperCase(
++            CanonicalPathValue('board_path', ExtractJsonValue(Params, 'board_path'))));
++        Exit;
++    End;
+     Content := ReadFileContent(WorkspaceDir + 'placement-permit.json');
+     If Content = '' Then Exit;
+     Target := CanonicalPathValue('board_path', ExtractJsonValue(Content, 'board_path'));
+@@ -6210,7 +6219,7 @@
+     If Not Dry Then
+         If Not PlacementAuthorized(Params, Allowed) Then
+         Begin
+-            Result := BuildErrorResponse(RequestId, 'PLACEMENT_PERMIT_REQUIRED', 'The active placement permit must name this board');
++            Result := BuildErrorResponse(RequestId, 'PLACEMENT_PERMIT_REQUIRED', 'The local placement scope must name this board');
+             Exit;
+         End;
+     If UpperCase(CurrentFocusedDocPath(0)) <> UpperCase(Path) Then
+@@ -6255,7 +6264,8 @@
+             Else
+             Begin
+                 Comp := PlacementFind(Board, Name);
+-                If (Not Dry) And (Pos('|' + UpperCase(Name) + '|', '|' + Allowed + '|') = 0) Then
++                If (Not Dry) And (Allowed <> '')
++                    And (Pos('|' + UpperCase(Name) + '|', '|' + Allowed + '|') = 0) Then
+                     Failure := 'Component outside placement permit: ' + Name
+                 Else If Comp = Nil Then Failure := 'Component missing or ambiguous: ' + Name
+                 Else If Not Comp.Moveable Then Failure := 'Component is Locked: ' + Name
+--- a/src/eda_agent/safety.py
++++ b/src/eda_agent/safety.py
+@@ -419,7 +419,7 @@
+     if command == MOVE_COMMAND:
+         dry = isinstance(params, dict) and params.get("dry_run") is True
+         if not allow_move(params, None if dry else load_permit()):
+-            return "The board and components must match the local placement permit."
++            return "The move must match the local board scope or component permit."
+         if dry:
+             return None
+     elif command not in BRIDGE_READS:
+--- a/tests/test_controlled_placement.py
++++ b/tests/test_controlled_placement.py
+@@ -77,6 +77,37 @@
+     assert load(tmp_path) is None
+ 
+ 
++def test_standing_board_scope_and_narrow_permit(tmp_path, monkeypatch):
++    board_path = tmp_path / controlled.BOARD_PATH_FILE
++    permit = tmp_path / controlled.PERMIT_FILE
++    load = controlled.load_permit
++    monkeypatch.setattr(controlled, "load_permit", lambda: load(tmp_path))
++    monkeypatch.delenv(safety.READONLY_ENV, raising=False)
++    monkeypatch.setattr(safety, "_panel_read_only", lambda: False)
++    real = controlled.move_parameters(BOARD, MOVES, "mil", False)
++    assert safety.refuse_managed_command(MOVE, real)
++    board_path.write_text(BOARD + "\n", encoding="utf-8")
++    assert safety.refuse_managed_command(MOVE, real) is None
++    assert safety.refuse_managed_command(MOVE, {**real, "moves": "R99,0,,"}) is None
++    assert safety.refuse_managed_command(MOVE, {**real, "board_path": r"C:\Lab\Other.PcbDoc"})
++    assert safety.refuse_managed_command(MOVE, {**real, "moves": "C75,0,,|c75,0,,"})
++    assert safety.refuse_managed_command(MOVE, {**real, "moves": "|".join(f"R{i},0,," for i in range(65))})
++    monkeypatch.setattr(safety, "_panel_read_only", lambda: True)
++    assert safety.refuse_managed_command(MOVE, real)
++    monkeypatch.setattr(safety, "_panel_read_only", lambda: False)
++    monkeypatch.setenv(safety.READONLY_ENV, "1")
++    assert safety.refuse_managed_command(MOVE, real)
++    monkeypatch.delenv(safety.READONLY_ENV)
++    permit.write_text(json.dumps({"board_path": BOARD, "designators": "R99"}))
++    assert safety.refuse_managed_command(MOVE, real)
++    assert safety.refuse_managed_command(MOVE, {**real, "moves": "R99,0,,"}) is None
++    permit.write_text("invalid")
++    assert safety.refuse_managed_command(MOVE, real)
++    permit.unlink()
++    board_path.write_text("Placement.PcbDoc", encoding="utf-8")
++    assert safety.refuse_managed_command(MOVE, real)
++
++
+ def test_mcp_registration_and_failed_validation_never_send():
+     mcp = FastMCP("placement-unit-test")
+     pcb.register_pcb_tools(mcp)
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -4,7 +4,7 @@
+ 
+ [project]
+ name = "eda-agent"
+-version = "0.8.6+arina.1"
++version = "0.8.6+arina.2"
+ description = "MCP server for 16 approved reads and scoped Altium PCB placement via DelphiScript."
+ readme = "README.md"
+ requires-python = ">=3.11"
+--- a/src/eda_agent/__init__.py
++++ b/src/eda_agent/__init__.py
+@@ -2,4 +2,4 @@
+ # Copyright (c) 2026 George Saliba <george.saliba@salitronic.com>
+ """EDA Agent - MCP server bridging Altium Designer to MCP clients."""
+ 
+-__version__ = "0.8.6+arina.1"
++__version__ = "0.8.6+arina.2"
